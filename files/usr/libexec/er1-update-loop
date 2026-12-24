@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+sleep 120
+while :; do
+	if /usr/libexec/er1-firmware-check | grep -q '^candidate '; then
+		sleep 86400
+	else
+		sleep 3600
+	fi
+done

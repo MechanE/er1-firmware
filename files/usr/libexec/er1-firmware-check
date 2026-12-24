@@ -1,0 +1,51 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+metadata=/etc/er1-build
+version=$(sed -n 's/^UPSTREAM_VERSION=//p' "$metadata")
+revision=$(sed -n 's/^PROJECT_REVISION=//p' "$metadata")
+repository=$(sed -n 's/^GITHUB_REPOSITORY=//p' "$metadata")
+
+work=$(mktemp -d /tmp/er1-check.XXXXXX)
+trap 'rm -f "$work/upstream" "$work/project" "$work/result" "$work/official" "$work/tags"; rmdir "$work"' EXIT
+
+official() {
+    if wget -q -T 5 -O "$work/upstream" 'https://downloads.immortalwrt.org/.versions.json' &&
+        jsonfilter -i "$work/upstream" -e '@.stable_version' | grep -Ex '[0-9]+\.[0-9]+\.[0-9]+'; then
+        return 0
+    fi
+    if wget -q -T 5 -O "$work/upstream" 'https://sysupgrade.immortalwrt.org/json/v1/overview.json'; then
+        jsonfilter -i "$work/upstream" -e '@.latest[*]' | grep -Ex '[0-9]+\.[0-9]+\.[0-9]+' || :
+    fi
+}
+
+project() {
+    if wget -q -U 'ER1-Update/1.0' -T 6 -O "$work/project" "https://api.github.com/repos/$repository/releases?per_page=30" &&
+        jsonfilter -i "$work/project" -e '@[@.draft=false].tag_name' |
+            grep -Ex 'er1-v[0-9]+\.[0-9]+\.[0-9]+-r[1-9][0-9]*'; then
+        return 0
+    fi
+    # GitHub also lists public prereleases in Atom when the unauthenticated API is rate limited.
+    if wget -q -T 6 -O "$work/project" "https://github.com/$repository/releases.atom"; then
+        sed -n 's|^[[:space:]]*<id>tag:github.com,2008:Repository/[0-9]*/\([^<]*\)</id>.*|\1|p' "$work/project" |
+            grep -Ex 'er1-v[0-9]+\.[0-9]+\.[0-9]+-r[1-9][0-9]*' || :
+    fi
+}
+
+official > "$work/official" &
+pid=$!
+{
+    printf 'installed %s %s\n' "$version" "$revision"
+    printf 'checked %s\n' "$(date +%s)"
+    if printf '%s\n' "$repository" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
+        printf 'repository %s\n' "$repository"
+        project > "$work/tags"
+        sed 's/^/candidate /' "$work/tags"
+    fi
+    wait "$pid" || :
+    sed 's/^/upstream /' "$work/official"
+} > "$work/result"
+cat "$work/result"
+if grep -q '^candidate ' "$work/result"; then
+    mv -f "$work/result" /tmp/er1-firmware-status
+fi

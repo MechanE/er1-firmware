@@ -1,0 +1,115 @@
+name: Build 太乙 ER1 firmware
+
+on:
+  schedule:
+    - cron: '29 3 * * *'
+  workflow_dispatch:
+    inputs:
+      check_only:
+        description: Only check the latest version and publication status
+        type: boolean
+        default: false
+      version:
+        description: ImmortalWrt stable version (empty uses official latest)
+        required: false
+        type: string
+      revision:
+        description: Project revision for that upstream version
+        required: true
+        type: string
+        default: '1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: er1-firmware
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      build: ${{ steps.release.outputs.build }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test stable release selection and LuCI version comparisons
+        run: |
+          python3 tests/versions.py
+          node tests/luci.js
+      - id: release
+        name: Check ImmortalWrt stable and ER1 releases
+        env:
+          CHECK_ONLY: ${{ inputs.check_only }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          REQUESTED_REVISION: ${{ inputs.revision }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${REQUESTED_VERSION:-}"
+          revision="${REQUESTED_REVISION:-1}"
+          if [[ -z "$version" ]]; then
+            if ! version=$(curl -fsSL --connect-timeout 8 --max-time 15 https://downloads.immortalwrt.org/.versions.json |
+                python3 scripts/latest-immortalwrt.py); then
+              version=$(curl -fsSL --retry 3 https://sysupgrade.immortalwrt.org/json/v1/overview.json |
+                python3 scripts/latest-immortalwrt.py)
+            fi
+          fi
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq 'add // []' |
+            python3 scripts/release-plan.py "$version" "$revision" "$GITHUB_EVENT_NAME" "$CHECK_ONLY" |
+            tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+      - name: Install build dependencies
+        if: steps.release.outputs.build == 'true'
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          df -h "$RUNNER_TEMP"
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib \
+            g++-multilib gettext git libncurses-dev libssl-dev python3 python3-setuptools \
+            rsync swig unzip zlib1g-dev file wget curl xz-utils zstd device-tree-compiler \
+            dwarves ccache cmake ninja-build pkg-config llvm libelf-dev libfuse3-dev squashfs-tools
+      - name: Build and verify the firmware
+        if: steps.release.outputs.build == 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          ER1_REVISION: ${{ steps.release.outputs.revision }}
+        run: bash scripts/build.sh "$VERSION" "$RUNNER_TEMP/er1" "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.release.outputs.build == 'true'
+        with:
+          name: firmware
+          path: ${{ runner.temp }}/er1/release/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: needs.build.outputs.build == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: firmware
+          path: release
+      - name: Publish the verified candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          (cd release && sha256sum -c SHA256SUMS)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url; then
+            exit 0
+          fi
+          gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "$TAG" --prerelease --latest=false \
+            --notes "太乙 ER1（JDCloud RE-CS-07）纯有线候选版，基于 ImmortalWrt $VERSION。已通过镜像校验，未经实机验证。首次通过 uBootKit 写入可能清空配置和 rootfs_data，请先备份。请核对机型及 SHA256SUMS。"

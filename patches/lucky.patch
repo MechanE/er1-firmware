@@ -1,0 +1,335 @@
+diff --git a/luci-app-lucky/Makefile b/luci-app-lucky/Makefile
+index 797dc19..52dbff8 100644
+--- a/luci-app-lucky/Makefile
++++ b/luci-app-lucky/Makefile
+@@ -5,7 +5,7 @@ include $(INCLUDE_DIR)/version.mk
+ 
+ PKG_NAME:=luci-app-lucky
+ PKG_VERSION:=3.0.0
+-PKG_RELEASE:=31
++PKG_RELEASE:=32
+ LUCKY_ASSET_VERSION:=$(subst .,_,$(PKG_VERSION))-$(PKG_RELEASE)
+ LUCKY_VIEW_NAME:=config-$(LUCKY_ASSET_VERSION)
+ 
+@@ -19,6 +19,7 @@ define LuckyPrepareFiles
+ 	find $(PKG_BUILD_DIR)/root $(PKG_BUILD_DIR)/htdocs -type d -exec chmod 0755 {} +
+ 	find $(PKG_BUILD_DIR)/root $(PKG_BUILD_DIR)/htdocs -type f -exec chmod 0644 {} +
+ 	chmod 0755 $(PKG_BUILD_DIR)/root/usr/libexec/lucky-backup
++	chmod 0755 $(PKG_BUILD_DIR)/root/etc/init.d/er1-lucky-cache
+ 	chmod 0755 $(PKG_BUILD_DIR)/root/usr/libexec/lucky-diagnostics
+ 	chmod 0755 $(PKG_BUILD_DIR)/root/usr/libexec/lucky-luci-refresh
+ 	# Version every asset: old LuCI/uhttpd may retain CSS and adapter scripts
+diff --git a/luci-app-lucky/htdocs/luci-static/resources/view/lucky/config.js b/luci-app-lucky/htdocs/luci-static/resources/view/lucky/config.js
+index 3d2be4c..1a9e6dc 100644
+--- a/luci-app-lucky/htdocs/luci-static/resources/view/lucky/config.js
++++ b/luci-app-lucky/htdocs/luci-static/resources/view/lucky/config.js
+@@ -32,6 +32,7 @@ var state = {
+ 	runtimeReady: false,
+ 	loading: true,
+ 	error: null,
++	limited: false,
+ 	arch: '-',
+ 	version: '-',
+ 	date: '-',
+@@ -141,6 +142,7 @@ function loadState() {
+ 	refreshInProgress = true;
+ 	state.loading = true;
+ 	state.error = null;
++	state.limited = false;
+ 	state.core = 'unknown';
+ 	state.runtimeReady = false;
+ 	state.configReady = false;
+@@ -170,8 +172,10 @@ function loadState() {
+ 			if (!current() || !core || core.status !== 'ready') return null;
+ 			// A single packed-core query can still exhaust 128/256 MiB devices.
+ 			// Skip it when headroom is low; status and log reads never run the core.
+-			if (typeof core.available_memory_kib !== 'number' || core.available_memory_kib < 128 * 1024)
+-				throw new Error(_('Not enough available memory for core queries. Stop Lucky and refresh to retry. Service status and logs remain available.'));
++			if (typeof core.available_memory_kib !== 'number' || core.available_memory_kib < 128 * 1024) {
++				state.limited = true;
++				return null;
++			}
+ 			// Only an active binary query needs to finish before maintenance can
+ 			// take the backend lock. Unavailable status RPCs must not block upload.
+ 			coreQueryInProgress = true;
+@@ -404,7 +408,8 @@ function updateDashboard(updateInputs) {
+ 	if (state.core === 'unknown')
+ 		installation = loadError || (state.loading ? _('Collecting data…') : health.unknown);
+ 	updateText('lucky-install', installation, state.core === 'ready' ? 'success' : (state.core === 'unknown' && state.loading && !loadError ? '' : 'error'));
+-	updateText('lucky-query-error', state.core === 'unknown' ? '' : loadError);
++	var limited = state.limited ? _('Low memory. Some Lucky details are temporarily unavailable.') : '';
++	updateText('lucky-query-error', state.core === 'unknown' ? '' : loadError || limited);
+ 	updateText('lucky-core-health', health[state.core] || health.unknown);
+ 	setDisabled('lucky-core-fix', state.core !== 'permissions' || refreshInProgress || backupInProgress || resetInProgress);
+ 	setDisabled('lucky-core-upload', coreQueryInProgress || backupInProgress || resetInProgress);
+diff --git a/luci-app-lucky/po/zh_Hans/lucky.po b/luci-app-lucky/po/zh_Hans/lucky.po
+index 24e4772..ac3f8e7 100644
+--- a/luci-app-lucky/po/zh_Hans/lucky.po
++++ b/luci-app-lucky/po/zh_Hans/lucky.po
+@@ -552,3 +552,6 @@ msgstr "配置与备份"
+ 
+ msgid "Backups and rule files use the saved directory. Save and apply directory changes separately."
+ msgstr "备份和规则文件使用已保存的配置目录。修改目录后，请单独保存并应用。"
++
++msgid "Low memory. Some Lucky details are temporarily unavailable."
++msgstr "可用内存较低，部分 Lucky 详细信息暂时无法读取。"
+diff --git a/luci-app-lucky/root/etc/init.d/er1-lucky-cache b/luci-app-lucky/root/etc/init.d/er1-lucky-cache
+new file mode 100755
+index 0000000..7c32f5b
+--- /dev/null
++++ b/luci-app-lucky/root/etc/init.d/er1-lucky-cache
+@@ -0,0 +1,11 @@
++#!/bin/sh /etc/rc.common
++# SPDX-License-Identifier: Apache-2.0
++
++START=98
++
++boot() {
++    # Lucky and Honk normally start at 99. Keep the guard and the normal
++    # service startup even if configuration is absent or memory is low.
++    pidof lucky >/dev/null 2>&1 && return 0
++    /usr/libexec/lucky-backup core-warm >/dev/null 2>&1 || :
++}
+diff --git a/luci-app-lucky/root/usr/lib/lua/luci/lucky_core.lua b/luci-app-lucky/root/usr/lib/lua/luci/lucky_core.lua
+index 4acd170..a4cbf2f 100644
+--- a/luci-app-lucky/root/usr/lib/lua/luci/lucky_core.lua
++++ b/luci-app-lucky/root/usr/lib/lua/luci/lucky_core.lua
+@@ -3,6 +3,8 @@ local fs, n, json = require "nixio.fs", require "nixio", require "luci.jsonc"
+ local M, BIN = {}, "/usr/bin/lucky"
+ local INFO_CACHE = "/tmp/lucky_core_info"
+ local BASE_CACHE = "/tmp/lucky_base_info"
++local CACHE_DIR = "/etc/lucky-luci-cache"
++local PERSIST_INFO, PERSIST_BASE = CACHE_DIR .. "/info", CACHE_DIR .. "/base"
+ local LIMIT = 128 * 1024 * 1024
+ local function must(v, msg) if not v then error(msg, 0) end return v end
+ local function quote(v) return "'" .. v:gsub("'", "'\\''") .. "'" end
+@@ -252,14 +254,15 @@ local function read_cache(path, key, limit)
+  if not ok or type(value) ~= "table" or value.schema ~= 1 or value.fingerprint ~= key then return nil end
+  return value
+ end
+-local function cached_info(st)
+- local value = read_cache(INFO_CACHE, info_key(st), 4096)
+- if not value then return nil end
+- local info = value.info
++local function info_fields(info)
+  if type(info) ~= "table" or type(info.Version) ~= "string" or #info.Version == 0 or #info.Version > 100 or
+     type(info.Date) ~= "string" or #info.Date > 100 then return nil end
+  return { Version = info.Version, Date = info.Date }
+ end
++local function cached_info(st)
++ local value = read_cache(INFO_CACHE, info_key(st), 4096)
++ return value and info_fields(value.info) or nil
++end
+ local function save_cache(work, path, key, field, value)
+  -- The caller holds the maintenance lock; work is a private root-owned /tmp
+  -- directory. Rename publishes a whole file and never follows a cache symlink.
+@@ -272,6 +275,42 @@ local function save_cache(work, path, key, field, value)
+  if not ok then fs.unlink(temp) end
+  -- A full/unwritable /tmp must not hide successfully queried information.
+ end
++local function cache_directory()
++ local st = fs.lstat(CACHE_DIR)
++ return st and st.type == "dir" and st.uid == 0 and st.modedec == 700
++end
++local function sha256(path, st)
++ local key = info_key(st)
++ if not key then return nil end
++ local pipe = io.popen("/usr/bin/sha256sum " .. quote(path), "r")
++ if not pipe then return nil end
++ local line = pipe:read(8192) or ""
++ pipe:close()
++ local hash = line:match("^([0-9a-f]+) ")
++ if hash and #hash == 64 and info_key(fs.stat(path)) == key then return hash end
++end
++local function packaged_info(hash)
++ local path = "/usr/share/lucky/core-info"
++ local st = fs.lstat(path)
++ if not hash or not root_managed(st) or st.type ~= "reg" or st.size > 512 then return nil end
++ local version, date, packaged_hash = read(path, 513):match("^([^\n]+)\n([^\n]+)\n([0-9a-f]+)\n$")
++ if packaged_hash == hash then return info_fields({ Version = version, Date = date }) end
++end
++local function durable_info(hash)
++ local stored = cache_directory() and read_cache(PERSIST_INFO, hash, 4096)
++ return (stored and info_fields(stored.info)) or packaged_info(hash)
++end
++local function persist(path, fingerprint, field, value)
++ if not fingerprint then return end
++ if not fs.lstat(CACHE_DIR) then fs.mkdir(CACHE_DIR, "700") end
++ if not cache_directory() then return end
++ -- Use a private directory on the persistent filesystem for atomic rename.
++ -- The caller holds the existing Lucky maintenance lock.
++ local temporary = CACHE_DIR .. "/.write-" .. tostring(n.getpid())
++ if not fs.mkdir(temporary, "700") then return end
++ save_cache(temporary, path, fingerprint, field, value)
++ fs.rmdir(temporary)
++end
+ local function base_directory()
+  -- Modern JS-only installations need not ship the Lua UCI bindings.
+  local pipe = must(io.popen("/sbin/uci -q get 'lucky.@lucky[0].configdir'", "r"), "Cannot read configuration directory")
+@@ -327,30 +366,63 @@ local function cached_base(st)
+  local value = read_cache(BASE_CACHE, base_key(st, base_directory()), 16384)
+  return value and base_fields(value.base) or nil
+ end
++local function persistent_base_key(hash, dir)
++ if not hash then return nil end
++ local path = dir .. "/lucky_base.lkcf"
++ local file = fs.stat(path)
++ if not file or file.type ~= "reg" or file.size == 0 or file.size > 1024 * 1024 then return nil end
++ local config_hash = sha256(path, file)
++ if config_hash then return json.stringify({ hash, dir, config_hash }) end
++end
++local function durable_base(hash, dir)
++ if not cache_directory() or not fs.lstat(PERSIST_BASE) then return nil end
++ local value = read_cache(PERSIST_BASE, persistent_base_key(hash, dir), 16384)
++ return value and base_fields(value.base) or nil
++end
+ function M.invalidate_base()
+- local removed, code = fs.unlink(BASE_CACHE)
+- -- Another configuration save may already have removed it (ENOENT).
+- must(removed or code == 2, "Cannot invalidate base configuration cache")
++ for _, path in ipairs(cache_directory() and { BASE_CACHE, PERSIST_BASE } or { BASE_CACHE }) do
++  local removed, code = fs.unlink(path)
++  must(removed or code == 2, "Cannot invalidate base configuration cache")
++ end
+  return {}
+ end
+ function M.status()
+  local st = fs.lstat(BIN)
+  local status = not st and "missing" or (st.type ~= "reg" and "unsafe" or (fs.access(BIN, "x") and "ready" or "permissions"))
+- local ok, base
+- if status == "ready" then ok, base = pcall(cached_base, st) end
+- return { status = status, path = BIN, available_memory_kib = available_memory(), info = status == "ready" and cached_info(st) or nil, base = ok and base or nil }
++ local info, base
++ if status == "ready" then
++  info = cached_info(st)
++  local ok, cached = pcall(cached_base, st)
++  base = ok and cached or nil
++  if not info or (not base and cache_directory() and fs.lstat(PERSIST_BASE)) then
++   local hash = sha256(BIN, st)
++   if not info then
++    local valid, value = pcall(durable_info, hash)
++    if valid then info = value end
++   end
++   if not base and hash then
++    local valid, value = pcall(function() return durable_base(hash, base_directory()) end)
++    if valid then base = value end
++   end
++  end
++ end
++ return { status = status, path = BIN, available_memory_kib = available_memory(), info = info, base = base }
+ end
+ function M.info(work)
+  local st = safe_target(true)
+  must(st and fs.access(BIN, "x"), "Lucky core is missing or not executable")
+  local info = cached_info(st)
+  if info then return info end
++ local hash = sha256(BIN, st)
++ info = durable_info(hash)
++ if info then return info end
+  must(available_memory() >= 128 * 1024, "Not enough available memory to check core version; stop Lucky and retry")
+  local key = must(info_key(st), "Cannot inspect core metadata")
+  local version, date = probe(BIN, work)
+  must(info_key(fs.lstat(BIN)) == key, "Core changed during version query; refresh and retry")
+  info = { Version = version, Date = date }
+  save_cache(work, INFO_CACHE, key, "info", info)
++ persist(PERSIST_INFO, hash, "info", info)
+  return info
+ end
+ function M.base(work, remove)
+@@ -364,6 +436,9 @@ function M.base(work, remove)
+  local cache = read_cache(BASE_CACHE, key, 16384)
+  local base = cache and base_fields(cache.base)
+  if base then return base end
++ local hash = sha256(BIN, st)
++ base = durable_base(hash, dir)
++ if base then return base end
+  must(available_memory() >= 128 * 1024, "Not enough available memory to read base configuration; stop Lucky and retry")
+  -- Some 2.x cores rewrite/re-encrypt the base file even on a read. Always
+  -- query a private snapshot; viewing an empty directory must not initialize it.
+@@ -383,9 +458,19 @@ function M.base(work, remove)
+  -- A concurrent writer must not attach an old response to a new file.
+  if base_directory() == dir and base_key(st, dir) == key then
+   save_cache(work, BASE_CACHE, key, "base", base)
++  local fingerprint = persistent_base_key(hash, dir)
++  if base_key(st, dir) == key then persist(PERSIST_BASE, fingerprint, "base", base) end
+  end
+  return base
+ end
++function M.warm(work, remove)
++ if available_memory() < 128 * 1024 then return {} end
++ local status = M.status()
++ if status.status ~= "ready" then return {} end
++ if not status.info then pcall(M.info, work) end
++ if not status.base then pcall(M.base, work, remove) end
++ return {}
++end
+ function M.version(work)
+  -- Avoid launching another packed core under memory pressure just to enable an editor.
+  must(available_memory() >= 192 * 1024, "Not enough available memory to check core version; stop Lucky and retry")
+diff --git a/luci-app-lucky/root/usr/libexec/lucky-backup b/luci-app-lucky/root/usr/libexec/lucky-backup
+index baa6826..da9d306 100644
+--- a/luci-app-lucky/root/usr/libexec/lucky-backup
++++ b/luci-app-lucky/root/usr/libexec/lucky-backup
+@@ -238,9 +238,9 @@ local function main()
+ 	end
+ 	local rules_open = operation == "rules-localips" or operation == "rules-allowlist"
+ 	local config_update = config_operations[operation]
+-	must(operation and #arg == (config_update or ((rules_open or operation == "prepare" or operation == "core-prepare" or operation == "core-status" or operation == "core-info" or operation == "core-base" or operation == "base-invalidate" or operation == "core-fix") and 1 or 2)), "Invalid backup arguments")
++	must(operation and #arg == (config_update or ((rules_open or operation == "prepare" or operation == "core-prepare" or operation == "core-status" or operation == "core-info" or operation == "core-base" or operation == "core-warm" or operation == "base-invalidate" or operation == "core-fix") and 1 or 2)), "Invalid backup arguments")
+ 	if operation == "core-status" then return require("luci.lucky_core").status() end
+-	lock(config_update or operation == "core-info" or operation == "core-base" or operation == "base-invalidate")
++	lock(config_update or operation == "core-info" or operation == "core-base" or operation == "core-warm" or operation == "base-invalidate")
+ 	if config_update then
+ 		-- Native cgi-exec may lose its HTTP worker; service recovery must finish.
+ 		-- The legacy gateway already starts its helper in a separate session.
+@@ -250,6 +250,7 @@ local function main()
+ 	if operation == "base-invalidate" then return require("luci.lucky_core").invalidate_base() end
+ 	if operation == "core-info" then return require("luci.lucky_core").info(ROOT) end
+ 	if operation == "core-base" then return require("luci.lucky_core").base(ROOT, remove) end
++	if operation == "core-warm" then return require("luci.lucky_core").warm(ROOT, remove) end
+ 	if operation == "core-fix" then return require("luci.lucky_core").fix() end
+ 	if rules_open or operation == "prepare" or operation == "core-prepare" then
+ 		local directory = (rules_open or operation == "prepare") and config_dir() or "core"
+diff --git a/lucky/Makefile b/lucky/Makefile
+index 107495a..01f09e2 100644
+--- a/lucky/Makefile
++++ b/lucky/Makefile
+@@ -3,8 +3,12 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=lucky
+-PKG_VERSION:=3.5.0
+-PKG_RELEASE:=1
++PKG_VERSION:=3.8.1
++PKG_RELEASE:=2
++PKG_BUILD_DATE:=2026-11-12 21:14:42
++
++# Preserve the vendor executable so its packaged checksum stays valid.
++RSTRIP:=:
+ 
+ PKG_LICENSE:=MIT
+ PKG_LICENSE_FILES:=LICENSE
+@@ -49,8 +53,12 @@ ifeq ($(ARCH),mipsel)
+ endif
+ 
+ PKG_SOURCE:=lucky_$(PKG_VERSION)_Linux_$(LUCKY_ARCH).tar.gz
+-PKG_SOURCE_URL:=https://github.com/gdy666/lucky/releases/download/v$(PKG_VERSION)
+-PKG_HASH:=skip
++PKG_SOURCE_URL:=https://release.66666.host/v$(PKG_VERSION)/$(PKG_VERSION)_lucky
++ifeq ($(LUCKY_ARCH),arm64)
++  PKG_HASH:=ba81af2afab7e18b4c403eebaf11dc361ef56282d4912199209db786386293c3
++else
++  PKG_HASH:=skip
++endif
+ PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
+ 
+ include $(INCLUDE_DIR)/package.mk
+@@ -88,6 +96,8 @@ define Package/lucky/install
+ 	$(INSTALL_BIN) ./files/lucky-watchdog $(1)/usr/libexec/lucky-watchdog
+ 	$(INSTALL_DIR) $(1)/usr/share/lucky
+ 	echo '$(LUCKY_ARCH)' > $(1)/usr/share/lucky/arch
++	printf '%s\n%s\n' '$(PKG_VERSION)' '$(PKG_BUILD_DATE)' > $(1)/usr/share/lucky/core-info
++	sha256sum $(1)/usr/bin/lucky | cut -d ' ' -f 1 >> $(1)/usr/share/lucky/core-info
+ 	$(INSTALL_DIR) $(1)/etc/init.d
+ 	$(INSTALL_BIN) ./files/lucky.init $(1)/etc/init.d/lucky
+ 	$(INSTALL_DIR) $(1)/etc/config

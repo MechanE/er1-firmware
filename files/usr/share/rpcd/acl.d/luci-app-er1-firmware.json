@@ -1,0 +1,21 @@
+{
+  "luci-app-er1-firmware": {
+    "description": "Check ER1 and ImmortalWrt release versions",
+    "read": {
+      "file": {
+        "/usr/libexec/er1-firmware-check": [
+          "exec"
+        ],
+        "/tmp/er1-firmware-status": [
+          "read"
+        ]
+      },
+      "ubus": {
+        "file": [
+          "exec",
+          "read"
+        ]
+      }
+    }
+  }
+}

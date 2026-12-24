@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+
+if [ -z "$(uci -q get 'system.@system[0].zram_size_mb')" ]; then
+	uci set 'system.@system[0].zram_size_mb=128' && uci commit system || exit 1
+fi
+
+exit 0

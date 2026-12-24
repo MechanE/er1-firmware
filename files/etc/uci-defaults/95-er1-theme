@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+[ -d /www/luci-static/maofan ] || exit 1
+uci -q set luci.main.mediaurlbase='/luci-static/maofan' && uci commit luci

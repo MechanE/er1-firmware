@@ -1,0 +1,37 @@
+--- a/honk/Makefile
++++ b/honk/Makefile
+@@ -80,23 +80,13 @@
+ endef
+ 
+ define Build/Prepare
+-	@if [ ! -d "$(HONK_SRC)" ]; then \
+-		echo "honk: the source tree is missing at $(HONK_SRC)"; \
+-		echo "honk: run 'git clone https://github.com/daeuniverse/honk src' in $(PKG_DIR)"; \
+-		exit 1; \
+-	fi
+ 	mkdir -p $(PKG_BUILD_DIR)
+-	$(CP) $(HONK_SRC)/. $(PKG_BUILD_DIR)/
++	printf '%s  %s\n' 10938a3f3602cafb71258429ae42a87fca3165258ce38b03f3624e0641ce2d9f $(PKG_DIR)/prebuilt/honk-core | sha256sum -c -
++	$(INSTALL_BIN) $(PKG_DIR)/prebuilt/honk-core $(PKG_BUILD_DIR)/honk-core
++	$(INSTALL_DATA) $(PKG_DIR)/prebuilt/LICENSE $(PKG_BUILD_DIR)/LICENSE
+ endef
+ 
+ define Build/Compile
+-	HONK_SRC="$(PKG_BUILD_DIR)" \
+-	HONK_VERSION="$(PKG_VERSION)" \
+-	HONK_GIT_TAG="$(HONK_GIT_TAG)" \
+-	HONK_ARCH_PACKAGES="$(ARCH_PACKAGES)" \
+-	OPENWRT_CC="$(TARGET_CROSS)gcc" \
+-	OPENWRT_CXX="$(TARGET_CROSS)g++" \
+-	sh "$(PKG_DIR)/build.sh"
+ endef
+ 
+ define Package/honk/conffiles
+@@ -134,6 +124,7 @@
+ 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/honk-core $(1)/usr/bin/honk-core
+ 	$(INSTALL_DIR) $(1)/usr/share/licenses/honk
+ 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/LICENSE $(1)/usr/share/licenses/honk/LICENSE
++	$(CP) $(PKG_DIR)/prebuilt/doona $(PKG_DIR)/prebuilt/doona-lite $(1)/usr/share/licenses/honk/
+ 	$(INSTALL_DIR) $(1)/etc/init.d
+ 	$(INSTALL_BIN) $(PKG_DIR)/files/honk.init $(1)/etc/init.d/honk
+ 	$(INSTALL_DIR) $(1)/etc/config

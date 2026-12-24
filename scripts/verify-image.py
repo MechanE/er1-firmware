@@ -1,0 +1,248 @@
+# SPDX-License-Identifier: GPL-2.0-only
+import hashlib
+import re
+import json
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+
+
+def check_fit(payload, scratch):
+    import lzma
+    import struct
+    import zlib
+
+    fit = Path(scratch) / "kernel.itb"
+    fit.write_bytes(payload)
+    def prop(blob, path, name, fmt="s"):
+        return subprocess.check_output(["fdtget", "-t", fmt, str(blob), path, name], text=True).strip()
+
+    conf = "config@cp03-c4"
+    if prop(fit, "/configurations", "default") != conf:
+        sys.exit("Unexpected ER1 FIT configuration")
+    for node, kind in (("kernel-1", "kernel"), ("fdt-1", "fdt")):
+        if prop(fit, "/configurations/" + conf, kind) != node:
+            sys.exit("FIT configuration points to an unexpected image")
+
+    magic, total, pos, strings = struct.unpack_from(">4I", payload)
+    if magic != 0xd00dfeed or total > len(payload):
+        sys.exit("Invalid FIT header")
+    nodes, images = [], {}
+    while pos < total:
+        token, = struct.unpack_from(">I", payload, pos)
+        pos += 4
+        if token == 1:
+            end = payload.index(0, pos)
+            nodes.append(payload[pos:end].decode())
+            pos = (end + 4) & ~3
+        elif token == 2:
+            nodes.pop()
+        elif token == 3:
+            size, key = struct.unpack_from(">II", payload, pos)
+            pos += 8
+            if payload.startswith(b"data\0", strings + key) and nodes[:2] == ["", "images"] and len(nodes) == 3:
+                images[nodes[-1]] = payload[pos:pos + size]
+            pos = (pos + size + 3) & ~3
+        elif token == 9:
+            break
+        elif token != 4:
+            sys.exit("Bad FIT token")
+
+    for name in ("kernel-1", "fdt-1"):
+        data = images[name]
+        path = "/images/" + name
+        for hash_node in ("hash-1", "hash-2"):
+            key = path + "/" + hash_node
+            algo = prop(fit, key, "algo")
+            digest = struct.pack(">I", zlib.crc32(data)) if algo == "crc32" else hashlib.new(algo, data).digest()
+            if digest != bytes(map(int, prop(fit, key, "value", "bu").split())):
+                sys.exit(f"{name} {algo} mismatch")
+    if prop(fit, "/images/kernel-1", "compression") != "lzma":
+        sys.exit("Expected an LZMA kernel")
+    kernel = lzma.decompress(images["kernel-1"], format=lzma.FORMAT_ALONE)
+    if kernel[56:60] != b"ARM\x64":
+        sys.exit("Expected a Linux arm64 Image")
+    dtb = Path(scratch) / "er1.dtb"
+    dtb.write_bytes(images["fdt-1"])
+    if prop(dtb, "/", "compatible").split()[0] != "jdcloud,re-cs-07":
+        sys.exit("Incorrect device tree")
+    if "fstools_ignore_partname=1" not in prop(dtb, "/chosen", "bootargs-append"):
+        sys.exit("Unsafe rootfs_data selection")
+    for i, label in enumerate(("wan", "lan1", "lan2", "lan3")):
+        path = prop(dtb, "/aliases", f"ethernet{i}")
+        if prop(dtb, path, "label") != label or prop(dtb, path, "status") != "okay":
+            sys.exit(f"Invalid Ethernet port: {label}")
+    dts = subprocess.check_output(["dtc", "-q", "-I", "dtb", "-O", "dts", str(dtb)], text=True)
+    if not re.search(r'wifi@c000000\s*\{[^{}]*?status = "disabled";', dts):
+        sys.exit("Wi-Fi should be disabled in the device tree")
+    print("Validated ER1 FIT, hashes, arm64 kernel, rootfs selection and wired ports")
+
+
+build_dir, release_dir = map(Path, sys.argv[1:3])
+version, revision, commit = sys.argv[3:6]
+image, = build_dir.glob("*jdcloud_re-cs-07-squashfs-sysupgrade.bin")
+root = "sysupgrade-jdcloud_re-cs-07"
+with tarfile.open(image, mode="r:") as archive:
+    control = archive.extractfile(f"{root}/CONTROL").read().splitlines()
+    if b"BOARD=jdcloud_re-cs-07" not in control:
+        sys.exit("Unexpected sysupgrade board")
+    for name, maximum, magic in (
+        ("kernel", 6 * 1024**2, bytes.fromhex("d00dfeed")),
+        ("root", 48 * 1024**2, b"hsqs"),
+    ):
+        member = archive.getmember(f"{root}/{name}")
+        if not member.isfile() or not 4 <= member.size <= maximum:
+            sys.exit(f"Invalid {name} payload size: {member.size}")
+        if archive.extractfile(member).read(4) != magic:
+            sys.exit(f"Unexpected {name} image format")
+
+manifests = sorted(build_dir.glob("*.manifest"))
+if len(manifests) != 1:
+    sys.exit(f"Expected one device manifest, found {len(manifests)}")
+manifest = manifests[0]
+installed = {line.split()[0] for line in manifest.read_text().splitlines() if line.strip()}
+required = {
+    "honk", "luci-app-honk", "lucky", "luci-app-maofan", "luci-theme-maofan",
+    "kmod-qca-nss-drv", "kmod-qca-nss-ecm", "luci-app-lucky", "maofan-data",
+    "kmod-wireguard", "wireguard-tools", "luci-proto-wireguard", "vmlinux-btf-builtin",
+    "kmod-fs-ext4", "e2fsprogs", "ca-bundle", "jsonfilter", "uclient-fetch",
+    "kmod-zram", "zram-swap",
+    "vlmcsd", "luci-app-vlmcsd", "luci-i18n-vlmcsd-zh-cn",
+    "miniupnpd-nftables", "luci-app-upnp", "luci-i18n-upnp-zh-cn",
+}
+if missing := required - installed:
+    sys.exit(f"Missing packages: {', '.join(sorted(missing))}")
+
+with TemporaryDirectory(prefix="er1-verify-") as scratch, tarfile.open(image, mode="r:") as archive:
+    check_fit(archive.extractfile(f"{root}/kernel").read(), scratch)
+    info = json.loads(subprocess.check_output(["staging_dir/host/bin/fwtool", "-i", "/dev/stdout", str(image)]))
+    if info["supported_devices"] != ["jdcloud,re-cs-07"] or info["version"]["version"] != version:
+        sys.exit("Incorrect board or version in sysupgrade metadata")
+    rootfs = Path(scratch) / "rootfs.squashfs"
+    with rootfs.open("wb") as file, archive.extractfile(f"{root}/root") as member:
+        shutil.copyfileobj(member, file)
+    apk_database = subprocess.check_output(
+        ["unsquashfs", "-cat", str(rootfs), "lib/apk/db/installed"], text=True
+    )
+    baked_in = {line[2:] for line in apk_database.splitlines() if line.startswith("P:")}
+    if missing := required - baked_in:
+        sys.exit(f"Packages absent from SquashFS: {', '.join(sorted(missing))}")
+    system = subprocess.check_output(["unsquashfs", "-cat", str(rootfs), "etc/openwrt_release"], text=True)
+    if f"DISTRIB_RELEASE='{version}'" not in system or "DISTRIB_TARGET='qualcommax/ipq60xx'" not in system:
+        sys.exit("Installed OS version or target differs from requested release")
+    if version == "25.12.2" and commit != "4fc16f2985a358bd43bb522e43f05395fcbd6ed5":
+        sys.exit("Unexpected ImmortalWrt source commit")
+    abi = next(Path("build_dir").glob("target-*/linux-qualcommax_ipq60xx/linux-*/.vermagic")).read_text().strip()
+    if not any(line.startswith("kernel - ") and abi in line for line in manifest.read_text().splitlines()):
+        sys.exit("Kernel ABI does not match the installed packages")
+    forbidden = re.compile(r"^(ath\d+.*|ipq-wifi.*|kmod-(ath.*|mac80211.*|cfg80211.*|mt76.*)|wifi-scripts.*|ucode-mod-nl80211|wireless-regdb|hostapd.*|wpad.*|wpa-supplicant.*|iw|iw-full)$")
+    if bad := sorted(pkg for pkg in installed | baked_in if forbidden.match(pkg)):
+        sys.exit(f"Wireless packages detected: {bad}")
+    for filename in (
+        "usr/libexec/er1-firmware-check",
+        "www/luci-static/resources/view/system/er1-firmware.js",
+        "etc/init.d/er1-update",
+        "usr/libexec/er1-update-loop",
+        "etc/uci-defaults/95-er1-theme",
+        "www/luci-static/resources/view/status/include/09_er1.js",
+        "usr/bin/honk-core",
+        "usr/bin/wg",
+        "etc/init.d/zram",
+        "usr/bin/vlmcsd",
+        "usr/sbin/miniupnpd",
+        "usr/share/luci/menu.d/luci-app-vlmcsd.json",
+        "usr/share/luci/menu.d/luci-app-upnp.json",
+        "lib/upgrade/re-cs-07.sh",
+    ):
+        content = subprocess.check_output(["unsquashfs", "-cat", str(rootfs), filename])
+        if not content:
+            sys.exit(f"Expected firmware adaptation absent: {filename}")
+
+    links = subprocess.check_output(["unsquashfs", "-ll", str(rootfs), "etc/rc.d"], text=True)
+    if "S99er1-update -> ../init.d/er1-update" not in links:
+        sys.exit("Automatic update checks are not enabled")
+    files = Path(__file__).resolve().parents[1] / "files"
+    for src in files.rglob("*"):
+        if src.is_file() and src.read_bytes() != subprocess.check_output(
+                ["unsquashfs", "-cat", str(rootfs), str(src.relative_to(files))]):
+            sys.exit(f"ER1 file mismatch: {src.name}")
+
+    platform = subprocess.check_output(
+        ["unsquashfs", "-cat", str(rootfs), "lib/upgrade/platform.sh"]
+    )
+    if b're_cs_07_check_image "$1"' not in platform or b're_cs_07_do_upgrade "$1" || exit 1' not in platform:
+        sys.exit("RE-CS-07 upgrade checks are not wired into sysupgrade")
+
+    for service, expected in (
+        ("vlmcsd", {"enabled": "0", "auto_activate": "0", "internet_access": "0"}),
+        ("upnpd", {"enabled": "0", "secure_mode": "1", "internal_iface": "lan"}),
+    ):
+        config = subprocess.check_output(
+            ["unsquashfs", "-cat", str(rootfs), f"etc/config/{service}"], text=True
+        )
+        options = {}
+        for line in config.splitlines():
+            fields = shlex.split(line, comments=True)
+            if len(fields) == 3 and fields[0] == "option":
+                options[fields[1]] = fields[2]
+        if any(options.get(key) != value for key, value in expected.items()):
+            sys.exit(f"Unexpected {service} defaults in the firmware")
+
+    metadata = subprocess.check_output(
+        ["unsquashfs", "-cat", str(rootfs), "etc/er1-build"], text=True
+    ).splitlines()
+    if f"UPSTREAM_VERSION={version}" not in metadata or f"PROJECT_REVISION={revision}" not in metadata:
+        sys.exit("The firmware release metadata does not match the requested version and revision")
+
+    defaults = subprocess.check_output(
+        ["unsquashfs", "-cat", str(rootfs), "etc/uci-defaults/60-er1-zram"], text=True
+    )
+    if "zram_size_mb=128" not in defaults:
+        sys.exit("The default ZRAM capacity is absent from the firmware")
+
+    boot_link = subprocess.check_output(
+        ["unsquashfs", "-ll", str(rootfs), "etc/rc.d/S15zram"], text=True
+    )
+    if "etc/rc.d/S15zram -> ../init.d/zram" not in boot_link:
+        sys.exit("ZRAM swap is not enabled at boot")
+
+    lucky_info = subprocess.check_output(
+        ["unsquashfs", "-cat", str(rootfs), "usr/share/lucky/core-info"], text=True
+    ).splitlines()
+    lucky_core = subprocess.check_output(["unsquashfs", "-cat", str(rootfs), "usr/bin/lucky"])
+    if len(lucky_info) != 3 or not all(lucky_info) or lucky_info[2] != hashlib.sha256(lucky_core).hexdigest():
+        sys.exit("Packaged Lucky metadata does not match the installed executable")
+
+    lucky_boot = subprocess.check_output(
+        ["unsquashfs", "-ll", str(rootfs), "etc/rc.d/S98er1-lucky-cache"], text=True
+    )
+    if "etc/rc.d/S98er1-lucky-cache -> ../init.d/er1-lucky-cache" not in lucky_boot:
+        sys.exit("The guarded Lucky cache warmup is not enabled at boot")
+
+    modules = subprocess.check_output(["unsquashfs", "-ls", str(rootfs), "lib/modules"], text=True)
+    for module in ("zram.ko", "zsmalloc.ko", "wireguard.ko"):
+        if not any(path.endswith((f"/{module}", f"/{module}.gz", f"/{module}.xz", f"/{module}.zst"))
+                   for path in modules.splitlines()):
+            sys.exit(f"The firmware is missing {module}")
+
+release_dir.mkdir(parents=True, exist_ok=True)
+tag = f"er1-v{version}-r{revision}"
+asset = f"{tag}-jdcloud_re-cs-07-squashfs-sysupgrade.bin"
+digest = hashlib.sha256(image.read_bytes()).hexdigest()
+shutil.copyfile(image, release_dir / asset)
+shutil.copyfile(manifest, release_dir / "packages.manifest")
+(release_dir / "SHA256SUMS").write_text(f"{digest}  {asset}\n")
+(release_dir / "er1-build.json").write_text(json.dumps({
+    "board": "jdcloud,re-cs-07",
+    "target": "qualcommax/ipq60xx",
+    "upstream_version": version,
+    "upstream_commit": commit,
+    "revision": int(revision),
+    "release_tag": tag,
+    "image": asset,
+    "sha256": digest,
+}, indent=2) + "\n")

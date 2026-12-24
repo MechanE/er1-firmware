@@ -1,0 +1,8 @@
+{
+  "admin/system/er1-firmware": {
+    "title": "固件更新检测",
+    "order": 74,
+    "action": { "type": "view", "path": "system/er1-firmware" },
+    "depends": { "acl": ["luci-app-er1-firmware"] }
+  }
+}

@@ -1,0 +1,106 @@
+--- a/luci-app-maofan/Makefile
++++ b/luci-app-maofan/Makefile
+@@ -1,7 +1,7 @@
+ include $(TOPDIR)/rules.mk
+ PKG_NAME:=luci-app-maofan
+ PKG_VERSION:=1.2.0
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ PKG_LICENSE:=Apache-2.0
+ PKGARCH:=all
+ include $(INCLUDE_DIR)/package.mk
+--- a/luci-app-maofan/htdocs/luci-static/resources/maofan/dashboard.js
++++ b/luci-app-maofan/htdocs/luci-static/resources/maofan/dashboard.js
+@@ -2927,6 +2927,26 @@
+ 		var offLabelMap = { hw: '硬件加速', sfe: 'SFE 加速', sw: '软件卸载' };
+ 		var offText = off.enabled ? (offLabelMap[off.mode] || off.label || '已开启') : '已关闭';
+ 		var offCls = !off.enabled ? 'is-off' : (off.mode === 'hw' ? 'is-on' : 'is-warn');
++		var nss = feat.nss;
++		var accelerationTile;
++		if (nss) {
++			var counts = [];
++			if (nss.ipv4_connections != null)
++				counts.push(['IPv4', nss.ipv4_connections]);
++			if (nss.ipv6_connections != null)
++				counts.push(['IPv6', nss.ipv6_connections]);
++			var nssText = nss.state === 'on' ? '已启用' : (nss.state === 'off' ? '已关闭' : '状态不可读');
++			var nssTip = 'Qualcomm NSS / ECM 转发加速';
++			if (nss.state === 'on' && counts.length) {
++				nssText += ' · ' + counts.reduce(function(sum, item) { return sum + item[1]; }, 0) + ' 条';
++				nssTip += '，当前加速连接：' + counts.map(function(item) { return item[0] + ' ' + item[1] + ' 条'; }).join('，');
++			}
++			accelerationTile = makeFeatTile('NSS 加速', nssText,
++				nss.state === 'on' ? 'is-on' : (nss.state === 'off' ? 'is-off' : 'is-warn'), nssTip);
++		} else {
++			accelerationTile = makeFeatTile('流量加速', offText, offCls,
++				off.mode === 'hw' ? '已开启硬件流量加速（最佳性能）' : (off.enabled ? ('当前为' + (off.label || offText) + '（软件加速，未开启硬件加速）') : '未开启硬件加速、SFE 或软件流量卸载'));
++		}
+ 		var cca = feat.congestion || {};
+ 		var ccaAlgo = cca.algo ? String(cca.algo).toUpperCase() : '未检测';
+ 		var ccaText = cca.enabled ? (ccaAlgo + ' 加速') : (ccaAlgo + ' 默认');
+@@ -2934,7 +2954,7 @@
+ 		var fcOn = !!fc.enabled;
+ 
+ 		ui.featuresWrap.replaceChildren(
+-			makeFeatTile('流量加速', offText, offCls, off.mode === 'hw' ? '已开启硬件流量加速（最佳性能）' : (off.enabled ? ('当前为' + (off.label || offText) + '（软件加速，未开启硬件加速）') : '未开启硬件加速、SFE 或软件流量卸载')),
++			accelerationTile,
+ 			makeFeatTile('拥塞控制', ccaText, cca.enabled ? 'is-on' : 'is-off', cca.enabled ? ('已启用 ' + ccaAlgo + ' TCP 拥塞控制算法') : ('当前使用内核默认算法 ' + ccaAlgo + '，未开启 BBR')),
+ 			makeFeatTile('FullCone NAT', fcOn ? '已开启' : '已关闭', fcOn ? 'is-on' : 'is-off', fcOn ? '全锥形 NAT 已开启' : '全锥形 NAT 当前已关闭')
+ 		);
+--- a/maofan-data/Makefile
++++ b/maofan-data/Makefile
+@@ -1,7 +1,7 @@
+ include $(TOPDIR)/rules.mk
+ PKG_NAME:=maofan-data
+ PKG_VERSION:=1.2.0
+-PKG_RELEASE:=1
++PKG_RELEASE:=3
+ PKG_LICENSE:=Apache-2.0
+ PKGARCH:=all
+ include $(INCLUDE_DIR)/package.mk
+@@ -18,6 +18,7 @@
+ 
+ define Package/maofan-data/install
+ 	$(CP) ./root/. $(1)/
++	$(INSTALL_BIN) ./root/etc/init.d/maofan-collector $(1)/etc/init.d/maofan-collector
+ endef
+ 
+ define Package/maofan-data/conffiles
+--- a/maofan-data/root/usr/share/maofan/snapshot.uc
++++ b/maofan-data/root/usr/share/maofan/snapshot.uc
+@@ -387,6 +387,26 @@
+ }
+ let wifi_temp = length(wifi_temps) ? max(...map(wifi_temps, x => x.temp)) : null;
+ 
++function collect_nss() {
++	if (!fs.access('/sys/module/qca_nss_drv'))
++		return null;
++
++	let redirect = num('/proc/sys/dev/nss/general/redirect');
++	let ipv4 = num('/sys/kernel/debug/ecm/front_end_ipv4_stop');
++	let ipv6 = num('/sys/kernel/debug/ecm/front_end_ipv6_stop');
++	let state = redirect == 0 ? 'off' : 'unavailable';
++	if (redirect == 1 && (ipv4 == 0 || ipv6 == 0))
++		state = 'on';
++	else if (redirect == 1 && (ipv4 == 1 || ipv6 == 1))
++		state = 'off';
++
++	return {
++		state,
++		ipv4_connections: ipv4 == 0 ? num('/sys/kernel/debug/ecm/ecm_nss_ipv4/accelerated_count') : null,
++		ipv6_connections: ipv6 == 0 ? num('/sys/kernel/debug/ecm/ecm_nss_ipv6/accelerated_count') : null
++	};
++}
++
+ // Network acceleration, TCP congestion control, and FullCone NAT status
+ function collect_features() {
+ 	let fw_sw = false, fw_hw = false, fw_fc = false;
+@@ -434,7 +454,7 @@
+ 		label: 'FullCone NAT'
+ 	};
+ 
+-	return { offload, congestion, fullcone };
++	return { offload, nss: collect_nss(), congestion, fullcone };
+ }
+ let features = collect_features();
+ 
