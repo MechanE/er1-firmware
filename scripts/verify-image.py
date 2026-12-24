@@ -86,6 +86,7 @@ build_dir, release_dir = map(Path, sys.argv[1:3])
 version, revision, commit = sys.argv[3:6]
 image, = build_dir.glob("*jdcloud_re-cs-07-squashfs-sysupgrade.bin")
 root = "sysupgrade-jdcloud_re-cs-07"
+image_sizes = {}
 with tarfile.open(image, mode="r:") as archive:
     control = archive.extractfile(f"{root}/CONTROL").read().splitlines()
     if b"BOARD=jdcloud_re-cs-07" not in control:
@@ -95,6 +96,7 @@ with tarfile.open(image, mode="r:") as archive:
         ("root", 48 * 1024**2, b"hsqs"),
     ):
         member = archive.getmember(f"{root}/{name}")
+        image_sizes[name] = member.size
         if not member.isfile() or not 4 <= member.size <= maximum:
             sys.exit(f"Invalid {name} payload size: {member.size}")
         if archive.extractfile(member).read(4) != magic:
@@ -110,7 +112,8 @@ required = {
     "kmod-qca-nss-drv", "kmod-qca-nss-ecm", "luci-app-lucky", "maofan-data",
     "kmod-wireguard", "wireguard-tools", "luci-proto-wireguard", "vmlinux-btf-builtin",
     "kmod-fs-ext4", "e2fsprogs", "ca-bundle", "jsonfilter", "uclient-fetch",
-    "kmod-zram", "zram-swap",
+    "kmod-zram", "zram-swap", "kmod-qca-nss-dp", "kmod-qca-ssdk",
+    "nss-firmware-ipq60xx", "kmod-qca-nss-drv-bridge-mgr",
     "vlmcsd", "luci-app-vlmcsd", "luci-i18n-vlmcsd-zh-cn",
     "miniupnpd-nftables", "luci-app-upnp", "luci-i18n-upnp-zh-cn",
 }
@@ -136,12 +139,21 @@ with TemporaryDirectory(prefix="er1-verify-") as scratch, tarfile.open(image, mo
         sys.exit("Installed OS version or target differs from requested release")
     if version == "25.12.2" and commit != "4fc16f2985a358bd43bb522e43f05395fcbd6ed5":
         sys.exit("Unexpected ImmortalWrt source commit")
-    abi = next(Path("build_dir").glob("target-*/linux-qualcommax_ipq60xx/linux-*/.vermagic")).read_text().strip()
+    kernel_dir, = Path("build_dir").glob("target-*/linux-qualcommax_ipq60xx/linux-[0-9]*")
+    abi = (kernel_dir / ".vermagic").read_text().strip()
+    sections = subprocess.check_output(["readelf", "-S", str(kernel_dir / "vmlinux")], text=True)
+    if ".BTF " not in sections or "CONFIG_BPF_SYSCALL=y" not in (kernel_dir / ".config").read_text():
+        sys.exit("Honk requires kernel BPF and BTF")
+    feeds = subprocess.check_output(["unsquashfs", "-cat", str(rootfs), "etc/apk/repositories.d/distfeeds.list"])
+    if b"/nss_packages/" in feeds or b"/lucky_addons/" in feeds:
+        sys.exit("Local build feed exposed as an upstream repository")
     if not any(line.startswith("kernel - ") and abi in line for line in manifest.read_text().splitlines()):
         sys.exit("Kernel ABI does not match the installed packages")
     forbidden = re.compile(r"^(ath\d+.*|ipq-wifi.*|kmod-(ath.*|mac80211.*|cfg80211.*|mt76.*)|wifi-scripts.*|ucode-mod-nl80211|wireless-regdb|hostapd.*|wpad.*|wpa-supplicant.*|iw|iw-full)$")
     if bad := sorted(pkg for pkg in installed | baked_in if forbidden.match(pkg)):
         sys.exit(f"Wireless packages detected: {bad}")
+    if installed != baked_in:
+        sys.exit(f"Manifest differs from SquashFS: {sorted(installed ^ baked_in)}")
     for filename in (
         "usr/libexec/er1-firmware-check",
         "www/luci-static/resources/view/system/er1-firmware.js",
@@ -151,6 +163,8 @@ with TemporaryDirectory(prefix="er1-verify-") as scratch, tarfile.open(image, mo
         "www/luci-static/resources/view/status/include/09_er1.js",
         "usr/bin/honk-core",
         "usr/bin/wg",
+        "usr/sbin/mke2fs",
+        "etc/uci-defaults/98-er1-lucky-disabled",
         "etc/init.d/zram",
         "usr/bin/vlmcsd",
         "usr/sbin/miniupnpd",
@@ -243,6 +257,9 @@ shutil.copyfile(manifest, release_dir / "packages.manifest")
     "upstream_commit": commit,
     "revision": int(revision),
     "release_tag": tag,
+    "kernel_abi": abi,
+    "kernel_bytes": image_sizes["kernel"],
+    "rootfs_bytes": image_sizes["root"],
     "image": asset,
     "sha256": digest,
 }, indent=2) + "\n")
