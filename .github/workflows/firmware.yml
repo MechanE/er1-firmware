@@ -100,7 +100,15 @@ jobs:
         with:
           name: firmware
           path: release
-      - name: Publish the verified candidate
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: kmods
+          path: feeds
+      - name: Publish signed modules and the verified candidate
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
@@ -110,6 +118,13 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url; then
             exit 0
           fi
+          [[ "$TAG" =~ ^er1-v[0-9]+\.[0-9]+\.[0-9]+-r[1-9][0-9]*$ ]]
+          python3 source/scripts/stage-kmods.py release feeds "$TAG"
+          git -C feeds config user.name "github-actions[bot]"
+          git -C feeds config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C feeds add -- "$TAG"
+          git -C feeds commit -m "Signed ER1 modules for $TAG"
+          git -C feeds push origin HEAD:kmods
           gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "$TAG" --prerelease --latest=false \
-            --notes "太乙 ER1（JDCloud RE-CS-07）纯有线候选版，基于 ImmortalWrt $VERSION。已通过镜像校验，未经实机验证。首次通过 uBootKit 写入可能清空配置和 rootfs_data，请先备份。请核对机型及 SHA256SUMS。"
+            --notes "太乙 ER1（JDCloud RE-CS-07）纯有线候选版，基于 ImmortalWrt $VERSION。已通过镜像校验，未经实机验证。内置对应版本的专属 kmods 源，官方软件包更新清单见 official-packages.json。首次通过 uBootKit 写入可能清空配置和 rootfs_data，请先备份。请核对机型及 SHA256SUMS。"

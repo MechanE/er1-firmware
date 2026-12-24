@@ -1,0 +1,25 @@
+diff --git a/package/Makefile b/package/Makefile
+index 73c8968..8de9009 100644
+--- a/package/Makefile
++++ b/package/Makefile
+@@ -107,6 +107,7 @@ ifneq ($(CONFIG_USE_APK),)
+ 			"libc=$(shell cat $(STAGING_DIR)/libc.version)" \
+ 			"kernel=$(shell cat $(STAGING_DIR)/kernel.version)"
+ 
++	python3 $(TOPDIR)/scripts/er1-packages.py $(TARGET_DIR) $$(cat $(TOPDIR)/er1-version)
+ 	rm -rf $(TARGET_DIR)/run
+ else
+ 	$(file >$(TMP_DIR)/opkg_install_list,\
+diff --git a/package/kernel/linux/modules/netfilter.mk b/package/kernel/linux/modules/netfilter.mk
+index 843ef54..b578fd6 100644
+--- a/package/kernel/linux/modules/netfilter.mk
++++ b/package/kernel/linux/modules/netfilter.mk
+@@ -330,7 +330,7 @@ define KernelPackage/ipt-ipopt
+   KCONFIG:=$(KCONFIG_IPT_IPOPT)
+   FILES:=$(foreach mod,$(IPT_IPOPT-m),$(LINUX_DIR)/net/$(mod).ko)
+   AUTOLOAD:=$(call AutoProbe,$(notdir $(IPT_IPOPT-m)))
+-  $(call AddDepends/ipt)
++  $(call AddDepends/ipt,+kmod-nf-conntrack)
+ endef
+ 
+ define KernelPackage/ipt-ipopt/description

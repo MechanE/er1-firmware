@@ -8,7 +8,7 @@
 | 引导兼容性 | [uBootKit 的固件写入逻辑](https://github.com/chenxin527/uboot-qsdk12.5-build/blob/3011049917bfb2fdc9a141196b3a94b63e58b96a/u-boot-2016/board/qca/arm/common/failsafe.c)。 |
 | NSS 和 ECM | [LiBwrt](https://github.com/LiBwrt/LibWrt/commit/54a6920bd4ac42310290de5c7fa39c590bdfdd48) 和 [NSS 软件包](https://github.com/laipeng668/nss-packages/tree/f9cb6823d1f182990a3bf508af0999ce3f241305) 的适配。 |
 | Honk | [Dae Universe OpenWrt 软件包](https://github.com/daeuniverse/openwrt-packages/tree/2feceaca37f9f54754a95a574a86220f508854ac) 和对应 [官方 ARM64 musl stock-full 发布](https://github.com/daeuniverse/honk/releases/tag/v0.1.0-beta.7)。构建校验发布包与核心二进制，保留上游许可和嵌入面板的第三方声明。 |
-| 猫点饭主题 | [猫点饭主题源码](https://github.com/huladabang/luci-theme-maofan/tree/938b93a515b83aab98c50393a21174984af80de6)，Apache-2.0。仓库保存独立的状态卡补丁和原许可证。 |
+| 猫点饭主题 | [猫点饭主题源码](https://github.com/huladabang/luci-theme-maofan/tree/9567391b59f43eb4e06151b61697de656cc37c48)，Apache-2.0。采用作者 v1.3.3 原版 packages 目录，保留原许可证和 NOTICE。 |
 | Lucky | [OpenWrt 打包源码](https://github.com/gdy666/luci-app-lucky/tree/b07f65c28bb5fa3da1fea4b8af5ce24a1488e79a) 与 [Lucky 官方发布渠道](https://github.com/gdy666/lucky)。构建脚本使用校验值固定的 ARM64 官方发布包。 |
 | 更新信息 | 读取原厂 LuCI 使用的 [ImmortalWrt 版本清单](https://downloads.immortalwrt.org/.versions.json)，以 [ImmortalWrt Sysupgrade 服务](https://sysupgrade.immortalwrt.org/)作为备用数据来源。本项目的候选版由 GitHub Releases 提供。 |
 
@@ -19,7 +19,7 @@
 安装工作流中的构建依赖，然后以普通用户执行以下命令。
 
 ```bash
-bash scripts/build.sh 25.12.2 /path/to/linux-build-dir
+ER1_REVISION=2 bash scripts/build.sh 25.12.2 /path/to/linux-build-dir
 ```
 
 构建目录应位于 Linux 文件系统。WSL 下可用 Ubuntu 文件系统中的目录。配置 GitHub 发布检测时，将项目的 `OWNER/REPO` 作为第三个参数，缺省值为 MechanE/er1-firmware。GitHub Actions 自动填入所属仓库。

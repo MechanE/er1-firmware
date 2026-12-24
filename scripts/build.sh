@@ -25,6 +25,7 @@ if [[ $version == 25.12.2 ]]; then
 fi
 git apply --check "$project/patches/immortalwrt.patch"
 git apply "$project/patches/immortalwrt.patch"
+git apply "$project/patches/kmods.patch"
 
 download="https://downloads.immortalwrt.org/releases/$version/targets/qualcommax/ipq60xx"
 curl -fsSL --retry 3 "$download/feeds.buildinfo" -o feeds.conf
@@ -47,22 +48,17 @@ fetch_source() {
     test "$(git -C "$work/$name" rev-parse HEAD)" = "$commit"
 }
 fetch_source honk-feed https://github.com/daeuniverse/openwrt-packages.git 2feceaca37f9f54754a95a574a86220f508854ac
-fetch_source maofan https://github.com/huladabang/luci-theme-maofan.git 938b93a515b83aab98c50393a21174984af80de6
+fetch_source maofan https://github.com/huladabang/luci-theme-maofan.git 9567391b59f43eb4e06151b61697de656cc37c48
 mkdir -p package/er1-addons
 for name in honk luci-app-honk luci-lib-daeuniverse vmlinux-btf-builtin; do
     cp -a "$work/honk-feed/$name" package/er1-addons/
 done
 cp -a "$work/maofan/packages/." package/er1-addons/
-git apply --check --directory=package/er1-addons "$project/patches/maofan.patch"
-git apply --directory=package/er1-addons "$project/patches/maofan.patch"
 git apply --directory=package/er1-addons "$project/patches/honk-prebuilt.patch"
 bash "$project/scripts/fetch-honk.sh" package/er1-addons/honk "$work"
 
-cp -a "$project/files/." files/
-chmod 0755 files/usr/libexec/er1-* files/etc/init.d/er1-update
-printf 'UPSTREAM_VERSION=%s\nPROJECT_REVISION=%s\nGITHUB_REPOSITORY=%s\n' \
-    "$version" "$revision" "$repository" > files/etc/er1-build
-cp "$project/config/re-cs-07.seed" .config
+bash "$project/scripts/image-settings.sh" "$version" "$revision" "$repository"
+cat "$project/config/re-cs-07.seed" "$project/config/kmods.seed" > .config
 if [[ -n ${ER1_DL_DIR:-} ]]; then
     test -d "$ER1_DL_DIR"
     ln -s "$(cd "$ER1_DL_DIR" && pwd)" dl
@@ -70,13 +66,8 @@ fi
 make defconfig
 while IFS= read -r option; do
     grep -Fx "$option" .config
-done < "$project/config/required-options"
+done < <(cat "$project/config/required-options"; grep '^CONFIG_' "$project/config/kmods.seed")
 make -j"$jobs" download
 make -j"$jobs" || make -j1 V=s
 
-commit=$(git rev-parse HEAD)
-python3 "$project/scripts/verify-image.py" "bin/targets/qualcommax/ipq60xx" \
-    "$work/release" "$version" "$revision" "$commit"
-cp .config "$work/release/config.buildinfo"
-cp feeds.conf "$work/release/feeds.buildinfo"
-cp "$work"/upstream-*.buildinfo "$work/release/"
+bash "$project/scripts/package-release.sh" "$work" "$version" "$revision"

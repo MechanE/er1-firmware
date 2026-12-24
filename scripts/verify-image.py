@@ -132,6 +132,29 @@ with TemporaryDirectory(prefix="er1-verify-") as scratch, tarfile.open(image, mo
         ["unsquashfs", "-cat", str(rootfs), "lib/apk/db/installed"], text=True
     )
     baked_in = {line[2:] for line in apk_database.splitlines() if line.startswith("P:")}
+    actual = dict(re.findall(r"^P:(.+)\nV:(.+)$", apk_database, re.M))
+    expected = dict(line.split(" - ", 1) for line in manifest.read_text().splitlines() if line)
+    if expected != actual:
+        sys.exit("Manifest package versions differ from SquashFS")
+    report = json.loads(Path("er1-packages.json").read_text())
+    if report["source"] != f"https://downloads.immortalwrt.org/releases/{version}" or len(report["indexes"]) != 6:
+        sys.exit("Incomplete official software repository verification")
+    versions = {**report["device_packages"], **report["outside_official_feeds"],
+                **report["matching_official_versions"]}
+    if versions != {k: v for k, v in actual.items() if not k.startswith("kmod-")}:
+        sys.exit("Official package version report does not match the image")
+    for item in report["updates"]:
+        if actual.get(item["name"]) != item["to"]:
+            sys.exit(f"Official update missing from image: {item['name']}")
+    if actual.get("luci-theme-maofan") != "1.3.3-r1":
+        sys.exit("Unexpected MaoFan theme version")
+    for path in ("etc/apk/keys/public-key.pem", "etc/apk/repositories.d/er1-kmods.list"):
+        content = subprocess.check_output(["unsquashfs", "-cat", str(rootfs), path])
+        source = Path("public-key.pem") if path.endswith(".pem") else Path("files") / path
+        if content != source.read_bytes():
+            sys.exit("Incorrect ER1 repository or signing key")
+    if not content.decode().strip().endswith(f"/kmods/er1-v{version}-r{revision}/packages.adb"):
+        sys.exit("Kmod repository has the wrong release tag")
     if missing := required - baked_in:
         sys.exit(f"Packages absent from SquashFS: {', '.join(sorted(missing))}")
     system = subprocess.check_output(["unsquashfs", "-cat", str(rootfs), "etc/openwrt_release"], text=True)
@@ -145,7 +168,7 @@ with TemporaryDirectory(prefix="er1-verify-") as scratch, tarfile.open(image, mo
     if ".BTF " not in sections or "CONFIG_BPF_SYSCALL=y" not in (kernel_dir / ".config").read_text():
         sys.exit("Honk requires kernel BPF and BTF")
     feeds = subprocess.check_output(["unsquashfs", "-cat", str(rootfs), "etc/apk/repositories.d/distfeeds.list"])
-    if b"/nss_packages/" in feeds or b"/lucky_addons/" in feeds:
+    if set(feeds.decode().splitlines()) != {report["source"] + "/" + idx for idx in report["indexes"]}:
         sys.exit("Local build feed exposed as an upstream repository")
     if not any(line.startswith("kernel - ") and abi in line for line in manifest.read_text().splitlines()):
         sys.exit("Kernel ABI does not match the installed packages")

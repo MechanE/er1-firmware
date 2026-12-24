@@ -10,6 +10,13 @@
 - NSS 和 ECM、128 MiB ZRAM、Honk 和内核 BTF、WireGuard 及 LuCI 协议支持、Lucky、MaoFan 猫点饭主题、UPnP 和 KMS（vlmcsd）。全新启动时选中 MaoFan。Lucky、UPnP 和 KMS 默认关闭。无预设隧道、订阅和端口映射。
 - 升级包文件名含 `jdcloud_re-cs-07-squashfs-sysupgrade.bin`。FIT 使用 LZMA 和 `config@cp03-c4`，内核上限 6 MiB。60 MiB 主 rootfs 中最多使用 48 MiB 存放 SquashFS，为 ext4 可写层至少预留 12 MiB。
 
+## 软件包和内核模块
+
+- R2 起，每次打包都读取本次 ImmortalWrt 正式版本的目标源和 base、luci、packages、routing、telephony 源。APK 验证官方签名、解析依赖并更新镜像内可升级的软件包。发布附件 `official-packages.json` 记录索引摘要和版本变化。使用同一批索引复查仍有升级项、出现降级或需要增删包时停止发布。
+- 内核、NSS 和模块来自同一构建。Honk、Lucky 和作者原版 MaoFan 按[来源清单](docs/SOURCES.md)集成。保留原主题布局和样式，系统只设置默认主题。设备不会在后台批量升级软件包。
+- [kmods 分支](https://github.com/MechanE/er1-firmware/tree/kmods) 按固件标签分目录，仅提供签名的内核模块。每次发布也附带同一份 `*-kmods.tar.gz`。R2 起固件内置对应源和公钥，首次启动会同步专属源地址。普通软件包使用 ImmortalWrt 官方源。
+- R1 仅提供原构建的 84 个模块，R2 增加可选模块，包括 ipt-core、ipt-conntrack、ipt-nat、ipt-fullconenat 和 nft-compat。两版内核 ABI 不同，不能互换源。请勿跳过签名或依赖检查。模块范围由 `config/kmods.seed` 和固件配置决定。
+
 ## 固件更新
 
 进入 **系统 → 固件更新检测** 查看本机版本、ER1 最新发布版和 ImmortalWrt 上游稳定版。开机约两分钟后检测，成功后每 24 小时一次，未获取项目版本时一小时后重试。检测结果保存在内存，发现新版时在 LuCI 状态概览提示。打开更新页面可立即检查。需要能访问官方站点和 GitHub。无自动下载或自动刷写。

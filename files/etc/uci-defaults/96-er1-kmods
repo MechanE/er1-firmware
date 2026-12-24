@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# A saved R1 list must not shadow the module repository shipped with this image.
+p=/etc/apk/repositories.d/er1-kmods.list
+[ -s "/rom$p" ] || exit 1
+[ "$(cat "$p" 2>/dev/null)" = "$(cat "/rom$p")" ] || cp "/rom$p" "$p"
