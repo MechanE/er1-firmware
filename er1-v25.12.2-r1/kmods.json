@@ -1,0 +1,10 @@
+{
+  "release": "er1-v25.12.2-r1",
+  "board": "jdcloud,re-cs-07",
+  "kernel": "6.12.103~9d551c5fbc5c19f78c0f202bfa3ecc3c-r1",
+  "architecture": "aarch64_cortex-a53",
+  "firmware_sha256": "f9313c45f0b384fad0408e9a7da57af7223b9a384e5e29ae1fa37a1bc1d59948",
+  "apk_public_key_sha256": "2f9ee0efe2a69a83cc33502dbe594a0fc7e0911e3cc24f206b67ccb31da80819",
+  "count": 84,
+  "optional": []
+}
