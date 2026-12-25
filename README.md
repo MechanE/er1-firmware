@@ -6,11 +6,23 @@
 
 ## 为什么做这个固件
 
-我想在太乙 ER1 上用 Honk 分流，同时让符合条件的直连流量继续享受高通 NSS 硬件加速。还有一个要求，就是**尽量保留 ImmortalWrt 原有的使用体验**，平时照常用 LuCI 管理路由器，从官方软件源安装和更新常用软件。
+我想把太乙 ER1（RE-CS-07）当作一台长期运行的有线路由器。我的需求很简单，让 Honk 按规则决定哪些流量直连、阻断或走代理，同时让符合条件的直连流量继续使用高通 NSS 硬件加速。
 
-这两项功能都涉及内核。Honk 通过 eBPF 在内核中识别和分流流量，需要内核提供 eBPF 支持和 BTF 类型信息。NSS 硬件加速也需要与内核匹配的驱动和 ECM 连接管理模块。为了让两者在同一台 ER1 上一起工作，我以 ImmortalWrt 稳定版为基础，自己适配并编译了这套纯有线固件。
+之所以自己编译，是因为两边都对内核有要求。Honk 用 eBPF 识别和分流流量，需要内核提供 eBPF 支持和 BTF 类型信息。NSS 则需要与内核匹配的驱动和 ECM 连接管理模块。我希望把这些适配做好，同时**尽量保留 ImmortalWrt 原有的使用体验**，照常用 LuCI 配置网络，从官方软件源安装和更新常用软件。
 
-R4 实机测试中，开启 Honk 后，直连的 IPv4 TCP 和 UDP 流量仍能命中 NSS 加速。由 Honk 代理的 HTTPS 下载则没有命中 NSS 加速。
+这套固件以 ImmortalWrt 正式版为基础，沿用我在 [AX1800 Pro 项目](https://github.com/MechanE/ax1800-pro-firmware/tree/1c6d04b585c2196f79fa2640fa77477e70a3d86f)中做的包配置、更新检测和镜像校验。针对 ER1，我从 LiBwrt 移植了 [RE-CS-07 设备树](https://github.com/LiBwrt/LibWrt/blob/54a6920bd4ac42310290de5c7fa39c590bdfdd48/target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq6010-re-cs-07.dts)和 [IPQ60xx 的 NSS/ECM 适配](https://github.com/LiBwrt/LibWrt/commit/54a6920bd4ac42310290de5c7fa39c590bdfdd48)，按实机 eMMC 分区表编写了[升级检查和写入逻辑](files/lib/upgrade/re-cs-07.sh)。固件只保留有线网络，升级时保留每台设备自己的 ART 校准分区。
+
+```mermaid
+flowchart LR
+    base["ImmortalWrt 正式版"] --> er1["太乙 ER1 纯有线固件<br/>RE-CS-07"]
+    board["ER1 设备树与<br/>eMMC 分区适配"] --> er1
+    nss["LiBwrt 的 IPQ60xx<br/>NSS 与 ECM 适配"] --> er1
+    er1 --> honk["Honk 规则分流<br/>内核 eBPF 与 BTF"]
+    er1 --> accel["直连流量<br/>NSS 硬件加速"]
+    er1 --> luci["LuCI 网络管理<br/>与固件更新检测"]
+```
+
+我在 R4 上保持 Honk 开启，分别测试了 IPv4 TCP 和 UDP 直连流量，两者都命中了 NSS 加速。通过 Honk 代理下载 GitHub 文件时，未观察到这条连接命中 NSS 加速。
 
 ## R4 系统扩容
 
