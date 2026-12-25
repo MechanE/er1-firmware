@@ -1,17 +1,16 @@
 diff --git a/luci-app-lucky/Makefile b/luci-app-lucky/Makefile
-index 797dc19..52dbff8 100644
 --- a/luci-app-lucky/Makefile
 +++ b/luci-app-lucky/Makefile
-@@ -5,7 +5,7 @@ include $(INCLUDE_DIR)/version.mk
+@@ -5,7 +5,7 @@
  
  PKG_NAME:=luci-app-lucky
  PKG_VERSION:=3.0.0
 -PKG_RELEASE:=31
-+PKG_RELEASE:=32
++PKG_RELEASE:=33
  LUCKY_ASSET_VERSION:=$(subst .,_,$(PKG_VERSION))-$(PKG_RELEASE)
  LUCKY_VIEW_NAME:=config-$(LUCKY_ASSET_VERSION)
  
-@@ -19,6 +19,7 @@ define LuckyPrepareFiles
+@@ -19,25 +19,25 @@
  	find $(PKG_BUILD_DIR)/root $(PKG_BUILD_DIR)/htdocs -type d -exec chmod 0755 {} +
  	find $(PKG_BUILD_DIR)/root $(PKG_BUILD_DIR)/htdocs -type f -exec chmod 0644 {} +
  	chmod 0755 $(PKG_BUILD_DIR)/root/usr/libexec/lucky-backup
@@ -19,6 +18,33 @@ index 797dc19..52dbff8 100644
  	chmod 0755 $(PKG_BUILD_DIR)/root/usr/libexec/lucky-diagnostics
  	chmod 0755 $(PKG_BUILD_DIR)/root/usr/libexec/lucky-luci-refresh
  	# Version every asset: old LuCI/uhttpd may retain CSS and adapter scripts
+ 	# independently of the main view, including when a query string is reused.
+-	for asset in config.js config.css legacy.js legacy.css; do \
++	for asset in config.js config.css; do \
+ 		mv $(PKG_BUILD_DIR)/htdocs/luci-static/resources/view/lucky/$$$$asset \
+ 			$(PKG_BUILD_DIR)/htdocs/luci-static/resources/view/lucky/$$$${asset%.*}-$(LUCKY_ASSET_VERSION).$$$${asset##*.}; \
+ 	done
+ 	sed -i 's|"lucky/config"|"lucky/$(LUCKY_VIEW_NAME)"|g' \
+-		$(PKG_BUILD_DIR)/root/usr/share/luci/menu.d/luci-app-lucky.json \
+-		$(PKG_BUILD_DIR)/root/usr/lib/lua/luci/controller/lucky.lua \
+-		$(PKG_BUILD_DIR)/root/usr/lib/lua/luci/view/lucky/legacy.htm
++		$(PKG_BUILD_DIR)/root/usr/share/luci/menu.d/luci-app-lucky.json
++	# Modern LuCI uses its JSON menu and JS view. Retain the Lua service helpers.
++	rm -f $(PKG_BUILD_DIR)/root/usr/lib/lua/luci/controller/lucky.lua \
++		$(PKG_BUILD_DIR)/root/usr/lib/lua/luci/view/lucky/legacy.htm \
++		$(PKG_BUILD_DIR)/root/usr/lib/lua/luci/lucky_legacy.lua \
++		$(PKG_BUILD_DIR)/htdocs/luci-static/resources/view/lucky/legacy.js \
++		$(PKG_BUILD_DIR)/htdocs/luci-static/resources/view/lucky/legacy.css
+ 	sed -i 's|lucky/config.css|lucky/$(LUCKY_VIEW_NAME).css|g' \
+ 		$(PKG_BUILD_DIR)/htdocs/luci-static/resources/view/lucky/$(LUCKY_VIEW_NAME).js
+-	sed -i 's|lucky/legacy.js|lucky/legacy-$(LUCKY_ASSET_VERSION).js|g' \
+-		$(PKG_BUILD_DIR)/root/usr/lib/lua/luci/view/lucky/legacy.htm \
+-		$(PKG_BUILD_DIR)/root/usr/lib/lua/luci/lucky_legacy.lua
+-	sed -i 's|lucky/legacy.css|lucky/legacy-$(LUCKY_ASSET_VERSION).css|g' \
+-		$(PKG_BUILD_DIR)/htdocs/luci-static/resources/view/lucky/legacy-$(LUCKY_ASSET_VERSION).js
+ endef
+ Hooks/Prepare/Post += LuckyPrepareFiles
+ 
 diff --git a/luci-app-lucky/htdocs/luci-static/resources/view/lucky/config.js b/luci-app-lucky/htdocs/luci-static/resources/view/lucky/config.js
 index 3d2be4c..1a9e6dc 100644
 --- a/luci-app-lucky/htdocs/luci-static/resources/view/lucky/config.js
@@ -301,7 +327,7 @@ index 107495a..01f09e2 100644
 -PKG_VERSION:=3.5.0
 -PKG_RELEASE:=1
 +PKG_VERSION:=3.8.1
-+PKG_RELEASE:=2
++PKG_RELEASE:=3
 +PKG_BUILD_DATE:=2026-11-12 21:14:42
 +
 +# Preserve the vendor executable so its packaged checksum stays valid.
@@ -333,3 +359,13 @@ index 107495a..01f09e2 100644
  	$(INSTALL_DIR) $(1)/etc/init.d
  	$(INSTALL_BIN) ./files/lucky.init $(1)/etc/init.d/lucky
  	$(INSTALL_DIR) $(1)/etc/config
+diff --git a/lucky/files/luckyuci b/lucky/files/luckyuci
+--- a/lucky/files/luckyuci
++++ b/lucky/files/luckyuci
+@@ -1,5 +1,5 @@
+ config lucky
+-        option enabled '1'
++        option enabled '0'
+         option logger '1'
+         option watchdog '0'
+         option configdir '/etc/config/lucky.daji'

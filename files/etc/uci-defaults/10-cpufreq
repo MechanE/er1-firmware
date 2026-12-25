@@ -1,0 +1,28 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# ER1 has one shared policy. Preserve restored values, even on partial upgrades.
+[ "$(cat /tmp/sysinfo/board_name)" = jdcloud,re-cs-07 ] || exit 0
+policy=/sys/devices/system/cpu/cpufreq/policy0
+freqs=$(cat "$policy/scaling_available_frequencies") || exit 1
+low=$(cat "$policy/scaling_min_freq") || exit 1
+high=$(cat "$policy/scaling_max_freq") || exit 1
+for freq in "$low" "$high"; do
+    case " $freqs " in
+        *" $freq "*) ;;
+        *) exit 1 ;;
+    esac
+done
+[ "$low" -lt "$high" ] || exit 1
+old_low=$(uci -q get cpufreq.cpufreq.minfreq0 || :)
+old_high=$(uci -q get cpufreq.cpufreq.maxfreq0 || :)
+[ "${old_low:-$low}" -le "${old_high:-$high}" ] || exit 1
+if [ -z "$(uci -q get cpufreq.cpufreq.governor0)" ]; then
+    uci -q set cpufreq.cpufreq.governor0=schedutil || exit 1
+fi
+if [ -z "$old_low" ]; then
+    uci -q set cpufreq.cpufreq.minfreq0="$low" || exit 1
+fi
+if [ -z "$old_high" ]; then
+    uci -q set cpufreq.cpufreq.maxfreq0="$high" || exit 1
+fi
+uci commit cpufreq

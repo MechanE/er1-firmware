@@ -1,0 +1,15 @@
+--- a/block.c
++++ b/block.c
+@@ -1156,6 +1156,12 @@
+ 			target = _target;
+ 		}
+ 	} else if (anon_mount) {
++		/* ER1 factory Wi-Fi firmware and backup rootfs are not user volumes.
++		 * Leave explicit fstab mounts and the storage overlay alone. */
++		if (!strcmp(device, "mmcblk0p19") || !strcmp(device, "mmcblk0p20") ||
++		    !strcmp(device, "mmcblk0p21"))
++			return 0;
++
+ 		if (asprintf(&_target, "/mnt/%s", device) == -1)
+ 			exit(ENOMEM);
+ 

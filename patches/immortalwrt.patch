@@ -8,19 +8,6 @@ index 0000000..fd09004
 +MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtGkx+3vala1tcR2CgY8I1T0Gcchh
 +E9JIF06tqkMQK9h8Kopuw+gHSI4ORJ40yUc4MWQMxEf33LD0kT9f4Vvd+g==
 +-----END PUBLIC KEY-----
-diff --git a/files/etc/uci-defaults/98-er1-lucky-disabled b/files/etc/uci-defaults/98-er1-lucky-disabled
-new file mode 100644
-index 0000000..0cc8880
---- /dev/null
-+++ b/files/etc/uci-defaults/98-er1-lucky-disabled
-@@ -0,0 +1,7 @@
-+#!/bin/sh
-+
-+[ -x /usr/bin/lucky ] || exit 0
-+uci -q batch <<'UCI'
-+set lucky.@lucky[0].enabled='0'
-+commit lucky
-+UCI
 diff --git a/files/usr/sbin/lucky-update b/files/usr/sbin/lucky-update
 new file mode 100755
 index 0000000..a09b730

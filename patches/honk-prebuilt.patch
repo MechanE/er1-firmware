@@ -1,6 +1,30 @@
 --- a/honk/Makefile
 +++ b/honk/Makefile
-@@ -80,23 +80,13 @@
+@@ -40,7 +40,7 @@
+ 
+ PKG_NAME:=honk
+ PKG_VERSION:=$(if $(HONK_VERSION),$(HONK_VERSION),0.1.0_beta7)
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ 
+ # Upstream release the sources are checked out from. honk's build script derives
+ # the version it embeds from the tag in GITHUB_REF, so build.sh exports it.
+@@ -64,12 +64,10 @@
+   # honk-core is linked against the musl and the C++ runtime of OpenWrt. Its
+   # eBPF datapath needs TC-bpf and a veth pair plus the daens namespace, and
+   # its NFQUEUE staging uses nftables queue expressions over nfnetlink_queue.
+-  # Its BTF comes from vmlinux-btf, as for dae. The geo packages ship the dat
+-  # files; this package links them into /usr/share/honk, which honk searches
+-  # before the dae locations.
++  # The ER1 kernel supplies BTF. The package carries its own pinned Geo data.
+   DEPENDS:=+libstdcpp +kmod-veth +kmod-sched-core +kmod-sched-bpf \
+            +kmod-nft-core +kmod-nft-queue +kmod-nfnetlink-queue \
+-           +kmod-nf-conntrack +vmlinux-btf +v2ray-geoip +v2ray-geosite
++           +kmod-nf-conntrack +vmlinux-btf
+ endef
+ 
+ define Package/honk/description
+@@ -80,23 +78,13 @@
  endef
  
  define Build/Prepare
@@ -27,7 +51,7 @@
  endef
  
  define Package/honk/conffiles
-@@ -134,6 +124,7 @@
+@@ -134,6 +122,7 @@
  	$(INSTALL_BIN) $(PKG_BUILD_DIR)/honk-core $(1)/usr/bin/honk-core
  	$(INSTALL_DIR) $(1)/usr/share/licenses/honk
  	$(INSTALL_DATA) $(PKG_BUILD_DIR)/LICENSE $(1)/usr/share/licenses/honk/LICENSE
@@ -35,3 +59,17 @@
  	$(INSTALL_DIR) $(1)/etc/init.d
  	$(INSTALL_BIN) $(PKG_DIR)/files/honk.init $(1)/etc/init.d/honk
  	$(INSTALL_DIR) $(1)/etc/config
+@@ -144,11 +133,9 @@
+ 	$(INSTALL_CONF) $(PKG_DIR)/files/config.dae $(1)/etc/honk/config.dae
+ 	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
+ 	printf '%s\n' '/etc/honk/data/' > $(1)/lib/upgrade/keep.d/honk
+-	# v2ray-geoip/geosite install the files under /usr/share/v2ray. honk's
+-	# find_dat looks in /usr/share/honk before /usr/share/dae.
+ 	$(INSTALL_DIR) $(1)/usr/share/honk
+-	$(LN) ../v2ray/geoip.dat $(1)/usr/share/honk/geoip.dat
+-	$(LN) ../v2ray/geosite.dat $(1)/usr/share/honk/geosite.dat
++	$(INSTALL_DATA) $(PKG_DIR)/prebuilt/geoip.dat $(1)/usr/share/honk/
++	$(INSTALL_DATA) $(PKG_DIR)/prebuilt/geosite.dat $(1)/usr/share/honk/
+ endef
+ 
+ $(eval $(call BuildPackage,honk))

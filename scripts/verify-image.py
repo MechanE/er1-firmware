@@ -11,6 +11,37 @@ import tarfile
 from tempfile import TemporaryDirectory
 
 
+def check_udp_tracing(image, kernel_dir):
+    """Check the actual arm64 patch sites, not just the requested Kconfig flags."""
+    import struct
+
+    flags = set((kernel_dir / ".config").read_text().splitlines())
+    for option in ("BPF_SYSCALL", "DEBUG_INFO_BTF", "BPF_EVENTS", "FUNCTION_TRACER",
+                   "DYNAMIC_FTRACE", "DYNAMIC_FTRACE_WITH_ARGS",
+                   "DYNAMIC_FTRACE_WITH_CALL_OPS", "DYNAMIC_FTRACE_WITH_DIRECT_CALLS"):
+        if f"CONFIG_{option}=y" not in flags:
+            sys.exit(f"Missing kernel feature for Honk: {option}")
+    names = {"__skb_recv_udp", "udp_recvmsg", "udpv6_recvmsg"}
+    required = names | {"_text", "__start_mcount_loc", "__stop_mcount_loc", "register_ftrace_direct"}
+    symbols = {}
+    for line in (kernel_dir / "System.map").read_text().splitlines():
+        fields = line.split()
+        if len(fields) == 3 and fields[2] in required:
+            symbols[fields[2]] = int(fields[0], 16)
+    if missing := required - symbols.keys():
+        sys.exit(f"Missing ftrace or UDP symbols: {sorted(missing)}")
+    start = symbols["__start_mcount_loc"] - symbols["_text"]
+    stop = symbols["__stop_mcount_loc"] - symbols["_text"]
+    if not 0 <= start < stop <= len(image) or (stop - start) % 8:
+        sys.exit("Invalid arm64 ftrace table")
+    sites = {value for value, in struct.iter_unpack("<Q", image[start:stop])}
+    # arm64 CALL_OPS uses -fpatchable-function-entry=4,2. Each instruction is 4 bytes.
+    for name in sorted(names):
+        if symbols[name] - 8 not in sites:
+            sys.exit(f"No arm64 ftrace entry for {name}")
+    print("Verified the three Honk UDP ftrace entries in the FIT kernel")
+
+
 def check_fit(payload, scratch):
     import lzma
     import struct
@@ -66,6 +97,7 @@ def check_fit(payload, scratch):
     kernel = lzma.decompress(images["kernel-1"], format=lzma.FORMAT_ALONE)
     if kernel[56:60] != b"ARM\x64":
         sys.exit("Expected a Linux arm64 Image")
+    check_udp_tracing(kernel, kernel_dir)
     dtb = Path(scratch) / "er1.dtb"
     dtb.write_bytes(images["fdt-1"])
     if prop(dtb, "/", "compatible").split()[0] != "jdcloud,re-cs-07":
@@ -87,6 +119,7 @@ version, revision, commit = sys.argv[3:6]
 image, = build_dir.glob("*jdcloud_re-cs-07-squashfs-sysupgrade.bin")
 root = "sysupgrade-jdcloud_re-cs-07"
 image_sizes = {}
+kernel_dir, = Path("build_dir").glob("target-*/linux-qualcommax_ipq60xx/linux-[0-9]*")
 with tarfile.open(image, mode="r:") as archive:
     control = archive.extractfile(f"{root}/CONTROL").read().splitlines()
     if b"BOARD=jdcloud_re-cs-07" not in control:
@@ -162,7 +195,6 @@ with TemporaryDirectory(prefix="er1-verify-") as scratch, tarfile.open(image, mo
         sys.exit("Installed OS version or target differs from requested release")
     if version == "25.12.2" and commit != "4fc16f2985a358bd43bb522e43f05395fcbd6ed5":
         sys.exit("Unexpected ImmortalWrt source commit")
-    kernel_dir, = Path("build_dir").glob("target-*/linux-qualcommax_ipq60xx/linux-[0-9]*")
     abi = (kernel_dir / ".vermagic").read_text().strip()
     sections = subprocess.check_output(["readelf", "-S", str(kernel_dir / "vmlinux")], text=True)
     if ".BTF " not in sections or "CONFIG_BPF_SYSCALL=y" not in (kernel_dir / ".config").read_text():
@@ -187,7 +219,7 @@ with TemporaryDirectory(prefix="er1-verify-") as scratch, tarfile.open(image, mo
         "usr/bin/honk-core",
         "usr/bin/wg",
         "usr/sbin/mke2fs",
-        "etc/uci-defaults/98-er1-lucky-disabled",
+        "etc/uci-defaults/10-cpufreq",
         "etc/init.d/zram",
         "usr/bin/vlmcsd",
         "usr/sbin/miniupnpd",
@@ -205,6 +237,45 @@ with TemporaryDirectory(prefix="er1-verify-") as scratch, tarfile.open(image, mo
     if b"/lib/er1-overlay" not in subprocess.check_output(["unsquashfs", "-cat", str(rootfs), "lib/libfstools.so"]):
         sys.exit("ER1 storage overlay hook missing")
     files = Path(__file__).resolve().parents[1] / "files"
+    def read_image(path):
+        return subprocess.check_output(["unsquashfs", "-cat", str(rootfs), path])
+
+    for row in (files.parent / "config/geodata.sha256").read_text().splitlines():
+        expected_hash, name = row.split()
+        if hashlib.sha256(read_image("usr/share/honk/" + name)).hexdigest() != expected_hash:
+            sys.exit(f"Bad embedded Geo asset: {name}")
+    if {"v2ray-geoip", "v2ray-geosite"} & installed:
+        sys.exit("Duplicate Geo databases installed")
+    block = read_image("sbin/block")
+    for part in (19, 20, 21):
+        if f"mmcblk0p{part}".encode() + b"\0" not in block:
+            sys.exit("Missing ER1 factory partition exception")
+    contents = subprocess.check_output(["unsquashfs", "-l", str(rootfs)], text=True).splitlines()
+    if "squashfs-root/usr/lib/lua/luci/controller/lucky.lua" in contents:
+        sys.exit("Obsolete Lucky controller installed")
+    if "squashfs-root/etc/uci-defaults/98-er1-lucky-disabled" in contents:
+        sys.exit("First boot must not overwrite restored Lucky settings")
+    if b"/etc/config/" not in read_image("lib/upgrade/keep.d/base-files").splitlines():
+        sys.exit("Upgrade backup does not cover UCI settings")
+    world = set(read_image("etc/apk/world").decode().splitlines())
+    if any(f"{pkg}={actual[pkg]}" not in world for pkg in ("base-files", "kernel")):
+        sys.exit("Kernel and base-files must remain pinned")
+    pm_dir = "www/luci-static/resources/view/"
+    pm = read_image(pm_dir + "package-manager.js")
+    if b"if(dest===packages.available&&(item.name==='kernel'||item.name==='base-files'))continue;" not in pm:
+        sys.exit("LuCI is missing the filter for pinned system packages")
+    pm_action = json.loads(read_image("usr/share/luci/menu.d/luci-app-package-manager.json"))[
+        "admin/system/package-manager"]["action"]
+    pm_name = "package-manager-er1-" + hashlib.sha256(pm).hexdigest()[:16]
+    if pm_action.get("type") != "view" or pm_action.get("path") != pm_name or read_image(pm_dir + pm_name + ".js") != pm:
+        sys.exit("LuCI must load the content-versioned package manager script")
+    menu = json.loads(read_image("usr/share/luci/menu.d/luci-app-lucky.json"))
+    view = menu["admin/services/lucky"]["action"]
+    if view["type"] != "view" or not re.fullmatch(r"lucky/config-[0-9_-]+", view["path"]):
+        sys.exit("Unexpected Lucky LuCI menu")
+    for suffix in (".js", ".css"):
+        if not read_image("www/luci-static/resources/view/" + view["path"] + suffix):
+            sys.exit("Missing Lucky LuCI asset")
     for src in files.rglob("*"):
         if src.is_file() and src.read_bytes() != subprocess.check_output(
                 ["unsquashfs", "-cat", str(rootfs), str(src.relative_to(files))]):
@@ -217,6 +288,7 @@ with TemporaryDirectory(prefix="er1-verify-") as scratch, tarfile.open(image, mo
         sys.exit("RE-CS-07 upgrade checks are not wired into sysupgrade")
 
     for service, expected in (
+        ("lucky", {"enabled": "0"}),
         ("vlmcsd", {"enabled": "0", "auto_activate": "0", "internet_access": "0"}),
         ("upnpd", {"enabled": "0", "secure_mode": "1", "internal_iface": "lan"}),
     ):

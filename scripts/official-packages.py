@@ -27,7 +27,7 @@ report = {"source": top, "architecture": arch, "indexes": {}, "updates": []}
 def download(file):
     file.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["curl", "--proto", "=https", "--proto-redir", "=https", "-fsSL",
-                    "--retry", "4", "--max-time", "180", "--connect-timeout", "15",
+                    "--retry", "4", "--retry-all-errors", "--max-time", "180", "--connect-timeout", "15",
                     f"{top}/{file.relative_to(cache)}", "-o", file], check=True)
 
 
@@ -42,7 +42,7 @@ def plan():
         if not match:
             sys.exit("Review dependency or package set changes before publishing: " + line)
         name, old, new = match.groups()
-        if name in ("base-files", "kernel", "fstools", "libc", "vmlinux-btf-builtin") or any(
+        if name in ("base-files", "kernel", "fstools", "block-mount", "libc", "vmlinux-btf-builtin") or any(
                 part in name for part in ("kmod-", "qca-", "nss-", "maofan", "honk", "daeuniverse", "lucky")):
             sys.exit("Refusing to replace device-specific software: " + name)
         changes.append((name, old, new))
@@ -89,7 +89,7 @@ report["matching_official_versions"] = {}
 for name, ver in sorted(installed.items()):
     if name.startswith("kmod-"):
         continue
-    if name in ("kernel", "base-files", "fstools"):
+    if name in ("kernel", "base-files", "fstools", "block-mount"):
         report["device_packages"][name] = ver
     elif name not in published:
         report["outside_official_feeds"][name] = ver
@@ -98,3 +98,29 @@ for name, ver in sorted(installed.items()):
     else:
         sys.exit("Review changed official package versions: " + name)
 Path("er1-packages.json").write_text(json.dumps(report, indent=2) + "\n")
+
+# LuCI compares all available versions without considering APK's exact world
+# constraints. Keep installed entries and the raw repository indexes intact.
+world = set((root / "etc/apk/world").read_text().splitlines())
+for name in ("base-files", "kernel"):
+    if f"{name}={installed[name]}" not in world:
+        sys.exit(f"Expected an exact APK world constraint for {name}")
+view = root / "www/luci-static/resources/view/package-manager.js"
+js = view.read_text()
+loop = r"for\s*\(\s*const\s+item\s+of\s+rawData\s*\)\s*\{"
+if len(re.findall(loop, js)) != 1 or "parseApkQueryJson(s,dest)" not in js:
+    sys.exit("Review the new LuCI APK parser before adapting its package list")
+guard = "if(dest===packages.available&&(item.name==='kernel'||item.name==='base-files'))continue;"
+patched = re.sub(loop, lambda m: m.group(0) + guard, js).encode()
+view.write_bytes(patched)
+
+# A rebuild can retain both the upstream LuCI version and the image timestamp.
+# Give the locally patched view its own URL, keeping the menu route unchanged.
+menu_path = root / "usr/share/luci/menu.d/luci-app-package-manager.json"
+menu = json.loads(menu_path.read_bytes())
+action = menu["admin/system/package-manager"]["action"]
+if action.get("type") != "view" or action.get("path") != view.stem:
+    sys.exit("Review the new LuCI package manager route")
+action["path"] = view.stem + "-er1-" + hashlib.sha256(patched).hexdigest()[:16]
+view.with_name(action["path"] + ".js").write_bytes(patched)
+menu_path.write_text(json.dumps(menu, indent="\t", ensure_ascii=False) + "\n")
