@@ -26,6 +26,7 @@ fi
 git apply --check "$project/patches/immortalwrt.patch"
 git apply "$project/patches/immortalwrt.patch"
 git apply "$project/patches/kmods.patch"
+install -m 644 "$project/patches/er1-overlay.patch" package/system/fstools/patches/900-er1-overlay.patch
 
 download="https://downloads.immortalwrt.org/releases/$version/targets/qualcommax/ipq60xx"
 curl -fsSL --retry 3 "$download/feeds.buildinfo" -o feeds.conf

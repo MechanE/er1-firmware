@@ -1,0 +1,75 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Run by fstools before pivot. Never use a whole data partition as upper.
+set -eu
+umask 077
+small=/tmp/overlay
+storage=/tmp/er1-storage
+key=$small/.er1-generation
+dev=/dev/mmcblk0p27
+sys=/sys/class/block/mmcblk0p27
+
+[ "$(cat /tmp/sysinfo/board_name)" = jdcloud,re-cs-07 ]
+[ -b "$dev" ]
+[ "$(cat "$sys/start")" = 5767202 ]
+[ "$(cat "$sys/size")" = 9174765 ]
+grep -qxF PARTNAME=storage "$sys/uevent"
+loop=$(awk '$2=="/tmp/overlay" && $3=="ext4" && $4~/^rw(,|$)/ {print $1}' /proc/mounts)
+case "$loop" in /dev/loop[0-9]*) ;; *) exit 1 ;; esac
+[ "$(cat "/sys/block/${loop##*/}/loop/backing_file")" = /mmcblk0p18 ]
+if awk '$1=="/dev/mmcblk0p27" || $2=="/overlay" {found=1} END {exit !found}' /proc/mounts; then exit 1; fi
+# Once the fallback has its own data, never hide it on the next boot.
+[ ! -e "$small/upper" ] && [ ! -L "$small/upper" ] || exit 1
+[ ! -L "$key" ]
+fresh=0
+if [ -f "$key" ]; then
+	id=$(cat "$key")
+else
+	[ ! -e "$key" ]
+	id=$(cat /proc/sys/kernel/random/uuid)
+	fresh=1
+fi
+[ "${#id}" = 36 ]
+echo "$id" | grep -Eq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+dir=$storage/.er1-$id
+mkdir -m 700 "$storage"
+mounted=0
+bound=0
+cleanup() {
+	if [ "$bound" = 1 ]; then umount /overlay || :; fi
+	if [ "$mounted" = 1 ]; then umount "$storage" || :; fi
+	rmdir "$storage" || :
+}
+trap cleanup EXIT
+mount -t ext4 -o rw,noatime "$dev" "$storage"
+mounted=1
+if [ "$fresh" = 1 ]; then
+	df -k "$storage" | awk 'END {exit !($4+0 >= 131072)}'
+	mkdir -m 700 "$dir"
+	mkdir -m 755 "$dir/upper" "$dir/work"
+else
+	ls -ldn "$dir" | awk '$1=="drwx------" && $3==0 {ok=1} END {exit !ok}'
+	for path in "$dir" "$dir/upper" "$dir/work"; do
+		[ -d "$path" ]
+		[ ! -L "$path" ]
+	done
+fi
+# Standard eMMC upgrades pass /tmp/sysupgrade.tar to 80_mount_root.
+# Handle the alternate on-disk archive too, retaining it until pivot succeeds.
+if [ -f "$small/sysupgrade.tgz" ]; then
+	[ ! -L "$small/sysupgrade.tgz" ]
+	cp "$small/sysupgrade.tgz" "$dir/.restore-new"
+	mv "$dir/.restore-new" "$dir/sysupgrade.tgz"
+fi
+mount -o bind "$dir" /overlay
+bound=1
+umount "$storage"
+mounted=0
+if [ "$fresh" = 1 ]; then
+	sync
+	echo "$id" > "$key.new"
+	mv "$key.new" "$key"
+	sync
+fi
+bound=0
+exit 0

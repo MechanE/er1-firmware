@@ -202,6 +202,8 @@ with TemporaryDirectory(prefix="er1-verify-") as scratch, tarfile.open(image, mo
     links = subprocess.check_output(["unsquashfs", "-ll", str(rootfs), "etc/rc.d"], text=True)
     if "S99er1-update -> ../init.d/er1-update" not in links:
         sys.exit("Automatic update checks are not enabled")
+    if b"/lib/er1-overlay" not in subprocess.check_output(["unsquashfs", "-cat", str(rootfs), "lib/libfstools.so"]):
+        sys.exit("ER1 storage overlay hook missing")
     files = Path(__file__).resolve().parents[1] / "files"
     for src in files.rglob("*"):
         if src.is_file() and src.read_bytes() != subprocess.check_output(

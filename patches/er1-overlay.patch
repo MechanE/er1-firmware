@@ -1,0 +1,23 @@
+--- a/libfstools/overlay.c
++++ b/libfstools/overlay.c
+@@ -465,6 +465,20 @@ int mount_overlay(struct volume *v)
+ 		return 0;
+ 	}
+ 
++	/* On ER1 only bind a per-install directory, never the storage root.
++	 * Keep normal extroot precedence and the original fallback path. */
++	if (!access("/lib/er1-overlay", X_OK) && !system("/lib/er1-overlay")) {
++		if (!fopivot("/overlay", "/rom")) {
++			fs_state_set(overlay_mp, FS_STATE_READY);
++			unlink("/tmp/overlay/sysupgrade.tgz");
++			umount(overlay_mp);
++			rmdir(overlay_mp);
++			ULOG_INFO("ER1: using storage overlay\n");
++			return 0;
++		}
++		umount("/overlay");
++	}
++	ULOG_WARN("ER1: using internal overlay\n");
+ 	switch (fs_state_get(overlay_mp)) {
+ 	case FS_STATE_UNKNOWN:
+ 		fs_state_set(overlay_mp, FS_STATE_PENDING);

@@ -1,8 +1,16 @@
 # 太乙 ER1 · ImmortalWrt 纯有线固件
 
-适用机型为京东云太乙 ER1（JDCloud RE-CS-07，IPQ6010，eMMC）。[下载候选版](https://github.com/MechanE/er1-firmware/releases) · [构建记录](https://github.com/MechanE/er1-firmware/actions/workflows/firmware.yml) · [源码和本地构建](docs/SOURCES.md)
+适用机型为京东云太乙 ER1（JDCloud RE-CS-07，IPQ6010，eMMC）。[下载固件](https://github.com/MechanE/er1-firmware/releases) · [构建记录](https://github.com/MechanE/er1-firmware/actions/workflows/firmware.yml) · [源码和本地构建](docs/SOURCES.md)
 
-> 镜像通过离线检查后以预发布版提供，实机测试状态请查看对应的发布说明。固件不含 U-Boot 或个人配置。请勿用于 AX1800、其他型号或不同分区布局。
+> 自动构建的候选版与正式版均可在 Releases 中查看。固件不含 U-Boot 或个人配置。请勿用于 AX1800、其他型号或不同分区布局。
+
+## R3 系统扩容
+
+25.12.2 R3 将系统可写层放在现有 eMMC 的 p27（storage）独立目录，安装软件、配置和 Honk Geo 数据共享约 4 GiB 空间，实际可用量取决于原有数据。无需重分区或格式化 p27。只读固件分区及镜像大小限制保持不变。
+
+- 仅启用匹配的主槽、分区布局和可挂载的 ext4。初次创建要求至少 128 MiB 可用。引导优先尊重已有 extroot，扩容条件不满足时沿用内部可写层。已写入内部可写层后不会自动切换，避免覆盖配置。
+- 执行系统升级前请备份重要数据。每次重建内部可写层会生成独立目录，保留配置时仍通过系统升级备份还原。旧目录会占用空间，重置不会安全擦除 p27 上的历史数据。启动后可用 `df -h /overlay` 确认容量。
+- [构建说明](docs/SOURCES.md)中列出了扩容测试命令。
 
 ## 系统和网络
 

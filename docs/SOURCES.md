@@ -19,9 +19,19 @@
 安装工作流中的构建依赖，然后以普通用户执行以下命令。
 
 ```bash
-ER1_REVISION=2 bash scripts/build.sh 25.12.2 /path/to/linux-build-dir
+ER1_REVISION=3 bash scripts/build.sh 25.12.2 /path/to/linux-build-dir
 ```
 
 构建目录应位于 Linux 文件系统。WSL 下可用 Ubuntu 文件系统中的目录。配置 GitHub 发布检测时，将项目的 `OWNER/REPO` 作为第三个参数，缺省值为 MechanE/er1-firmware。GitHub Actions 自动填入所属仓库。
 
 构建产物位于构建目录的 `release/`，包括适用机型的候选镜像、包清单、源版本和 SHA-256。自动构建发布的是候选版，实机验收结果可另外记录到发布说明。
+
+## 大容量可写层
+
+在上游 fstools 中应用 `patches/er1-overlay.patch`。镜像中的 `/lib/er1-overlay` 在标准 extroot 检查之后运行。p18 内部可写区保存当前安装的目录标识，p27 仅绑定该目录。不要手动将整个 storage 分区指定为 /overlay。
+
+在可信 Linux 构建环境中使用以下命令测试。需要 root、挂载命名空间、loop、ext4、OverlayFS、gcc 和静态 QEMU。测试使用临时稀疏文件模拟存储区。
+
+```bash
+sudo bash tests/storage.sh /path/to/linux-build-dir/immortalwrt/build_dir/target-*/root-qualcommax /usr/bin/qemu-aarch64-static
+```

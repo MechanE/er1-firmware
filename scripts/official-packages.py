@@ -42,7 +42,7 @@ def plan():
         if not match:
             sys.exit("Review dependency or package set changes before publishing: " + line)
         name, old, new = match.groups()
-        if name in ("base-files", "kernel", "libc", "vmlinux-btf-builtin") or any(
+        if name in ("base-files", "kernel", "fstools", "libc", "vmlinux-btf-builtin") or any(
                 part in name for part in ("kmod-", "qca-", "nss-", "maofan", "honk", "daeuniverse", "lucky")):
             sys.exit("Refusing to replace device-specific software: " + name)
         changes.append((name, old, new))
@@ -89,7 +89,7 @@ report["matching_official_versions"] = {}
 for name, ver in sorted(installed.items()):
     if name.startswith("kmod-"):
         continue
-    if name in ("kernel", "base-files"):
+    if name in ("kernel", "base-files", "fstools"):
         report["device_packages"][name] = ver
     elif name not in published:
         report["outside_official_feeds"][name] = ver
