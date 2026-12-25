@@ -19,7 +19,7 @@
 安装工作流中的构建依赖，然后以普通用户执行以下命令。
 
 ```bash
-ER1_REVISION=3 bash scripts/build.sh 25.12.2 /path/to/linux-build-dir
+ER1_REVISION=4 bash scripts/build.sh 25.12.2 /path/to/linux-build-dir
 ```
 
 构建目录应位于 Linux 文件系统。WSL 下可用 Ubuntu 文件系统中的目录。配置 GitHub 发布检测时，将项目的 `OWNER/REPO` 作为第三个参数，缺省值为 MechanE/er1-firmware。GitHub Actions 自动填入所属仓库。

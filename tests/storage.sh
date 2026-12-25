@@ -67,7 +67,7 @@ echo jdcloud,re-cs-07 > c/tmp/sysinfo/board_name
 echo 5767202 > c/sys/class/block/mmcblk0p27/start
 echo 9174765 > c/sys/class/block/mmcblk0p27/size
 echo PARTNAME=storage > c/sys/class/block/mmcblk0p27/uevent
-echo /mmcblk0p18 > c/sys/block/loop0/loop/backing_file
+echo /dev/mmcblk0p18 > c/sys/block/loop0/loop/backing_file
 echo '/dev/loop0 /tmp/overlay ext4 rw,noatime 0 0' >c/proc/mounts
 newuuid() { cat /proc/sys/kernel/random/uuid >c/proc/sys/kernel/random/uuid; }
 run() {
@@ -95,6 +95,8 @@ echo keep-settings >merged/settings
 umount merged
 umount c/overlay
 newuuid
+# Also exercise the relative path observed after pivot.
+echo /mmcblk0p18 > c/sys/block/loop0/loop/backing_file
 run
 merge
 [ "$(cat merged/settings)" = keep-settings ]
@@ -128,4 +130,8 @@ failcase unexpected-layout
 echo 5767202 >c/sys/class/block/mmcblk0p27/start
 echo /mmcblk0p20 >c/sys/block/loop0/loop/backing_file
 failcase unexpected-slot
+echo /dev/mmcblk0p20 >c/sys/block/loop0/loop/backing_file
+failcase unexpected-slot-preinit
+echo /dev/mmcblk0p180 >c/sys/block/loop0/loop/backing_file
+failcase partial-match
 echo 'STORAGE TEST OK'

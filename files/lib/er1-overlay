@@ -16,7 +16,12 @@ sys=/sys/class/block/mmcblk0p27
 grep -qxF PARTNAME=storage "$sys/uevent"
 loop=$(awk '$2=="/tmp/overlay" && $3=="ext4" && $4~/^rw(,|$)/ {print $1}' /proc/mounts)
 case "$loop" in /dev/loop[0-9]*) ;; *) exit 1 ;; esac
-[ "$(cat "/sys/block/${loop##*/}/loop/backing_file")" = /mmcblk0p18 ]
+# Before pivot the device path includes /dev. After pivot only the
+# path relative to that mount may be visible. Match the primary slot only.
+case "$(cat "/sys/block/${loop##*/}/loop/backing_file")" in
+	/dev/mmcblk0p18|/mmcblk0p18) ;;
+	*) exit 1 ;;
+esac
 if awk '$1=="/dev/mmcblk0p27" || $2=="/overlay" {found=1} END {exit !found}' /proc/mounts; then exit 1; fi
 # Once the fallback has its own data, never hide it on the next boot.
 [ ! -e "$small/upper" ] && [ ! -L "$small/upper" ] || exit 1
