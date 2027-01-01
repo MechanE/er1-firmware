@@ -22,9 +22,18 @@ git clone --depth 1 --branch "v$version" https://github.com/immortalwrt/immortal
 cd "$src"
 if [[ $version == 25.12.2 ]]; then
     test "$(git rev-parse HEAD)" = 4fc16f2985a358bd43bb522e43f05395fcbd6ed5
+elif [[ $version == 25.12.3 ]]; then
+    test "$(git rev-parse HEAD)" = cc895f1679a728eb0a7eb8d4bdfd936252ee95a5
 fi
 git apply --check "$project/patches/immortalwrt.patch"
 git apply "$project/patches/immortalwrt.patch"
+# Linux 6.12.122 passes a separate flags bitmap to __gre_xmit().
+# Retain the original call sites when rebuilding the 25.12.2 images.
+gre=nss-gre.patch
+if grep -q '^LINUX_KERNEL_HASH-6\.12\.103 ' target/linux/generic/kernel-6.12; then
+    gre=nss-gre-6.12.103.patch
+fi
+install -m 644 "$project/patches/$gre" target/linux/qualcommax/patches-6.12/0600-1a-qca-nss-gre.patch
 git apply "$project/patches/kmods.patch"
 install -m 644 "$project/patches/er1-overlay.patch" package/system/fstools/patches/900-er1-overlay.patch
 install -m 644 "$project/patches/er1-factory-mount.patch" package/system/fstools/patches/901-er1-factory-mount.patch

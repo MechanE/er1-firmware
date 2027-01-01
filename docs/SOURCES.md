@@ -2,7 +2,7 @@
 
 | 组件 | 来源 |
 | --- | --- |
-| ImmortalWrt | 正式版本标签及该版本发布目录的 feeds.buildinfo。基线 [v25.12.2](https://github.com/immortalwrt/immortalwrt/tree/v25.12.2)。 |
+| ImmortalWrt | 正式版本标签及该版本发布目录的 feeds.buildinfo。当前基线为 [v25.12.3](https://github.com/immortalwrt/immortalwrt/tree/cc895f1679a728eb0a7eb8d4bdfd936252ee95a5)，Linux 6.12.122。 |
 | 项目基础 | [AX1800 Pro R4 构建项目](https://github.com/MechanE/ax1800-pro-firmware/tree/1c6d04b585c2196f79fa2640fa77477e70a3d86f) 的包配置、LuCI 检测及镜像检查。 |
 | 设备支持 | [LiBwrt 的 RE-CS-07 设备树](https://github.com/LiBwrt/LibWrt/tree/54a6920bd4ac42310290de5c7fa39c590bdfdd48/target/linux/qualcommax/files/arch/arm64/boot/dts/qcom)，另加无线禁用和可写层选择。eMMC 边界来自 ER1 实机 GPT。 |
 | 引导兼容性 | [uBootKit 的固件写入逻辑](https://github.com/chenxin527/uboot-qsdk12.5-build/blob/3011049917bfb2fdc9a141196b3a94b63e58b96a/u-boot-2016/board/qca/arm/common/failsafe.c)。 |
@@ -20,10 +20,12 @@
 安装工作流中的构建依赖，然后以普通用户执行以下命令。
 
 ```bash
-ER1_REVISION=5 bash scripts/build.sh 25.12.2 /path/to/linux-build-dir
+ER1_REVISION=1 bash scripts/build.sh 25.12.3 /path/to/linux-build-dir
 ```
 
 构建目录应位于 Linux 文件系统。WSL 下可用 Ubuntu 文件系统中的目录。配置 GitHub 发布检测时，将项目的 `OWNER/REPO` 作为第三个参数，缺省值为 MechanE/er1-firmware。GitHub Actions 自动填入所属仓库。
+
+25.12.3 的 GRE 和 GRETAP 发包路径向 `__gre_xmit()` 传递独立的 `flags`。构建脚本按内核版本选择 NSS 补丁，重建 25.12.2 时仍使用 Linux 6.12.103 的调用方式。两个版本的内核模块需分别构建。
 
 构建产物位于构建目录的 `release/`，包括适用机型的候选镜像、包清单、源版本和 SHA-256。自动构建发布的是候选版，实机验收结果可另外记录到发布说明。
 

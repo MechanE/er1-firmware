@@ -2732,10 +2732,10 @@ index ac9743e..9177fd8 100644
 +CONFIG_SKB_RECYCLE_SIZE=2304
 diff --git a/target/linux/qualcommax/patches-6.12/0600-1-qca-nss-ecm-support-CORE.patch b/target/linux/qualcommax/patches-6.12/0600-1-qca-nss-ecm-support-CORE.patch
 new file mode 100644
-index 0000000..9bb8c4b
+index 0000000..6623d54
 --- /dev/null
 +++ b/target/linux/qualcommax/patches-6.12/0600-1-qca-nss-ecm-support-CORE.patch
-@@ -0,0 +1,977 @@
+@@ -0,0 +1,949 @@
 +--- a/include/linux/if_bridge.h
 ++++ b/include/linux/if_bridge.h
 +@@ -69,6 +69,9 @@ struct net_bridge;
@@ -3665,34 +3665,6 @@ index 0000000..9bb8c4b
 + 	XASSIGN(MAX_RETRANS, &tn->tcp_max_retrans);
 + 	XASSIGN(IGNORE_INVALID_RST, &tn->tcp_ignore_invalid_rst);
 + #undef XASSIGN
-+--- a/net/ipv4/ip_gre.c
-++++ b/net/ipv4/ip_gre.c
-+@@ -689,6 +689,8 @@
-+ 					      tunnel->parms.o_flags)))
-+ 		goto free_skb;
-+ 
-++	skb->skb_iif = dev->ifindex;
-++
-+ 	__gre_xmit(skb, dev, tnl_params, skb->protocol);
-+ 	return NETDEV_TX_OK;
-+ 
-+@@ -772,6 +774,8 @@
-+ 
-+ 	if (skb_cow_head(skb, dev->needed_headroom))
-+ 		goto free_skb;
-++
-++	skb->skb_iif = dev->ifindex;
-+ 
-+ 	__gre_xmit(skb, dev, &tunnel->parms.iph, htons(ETH_P_TEB));
-+ 	return NETDEV_TX_OK;
-+@@ -1382,6 +1386,7 @@
-+ 	dev->netdev_ops	= &gre_tap_netdev_ops;
-+ 	dev->priv_flags &= ~IFF_TX_SKB_SHARING;
-+ 	dev->priv_flags	|= IFF_LIVE_ADDR_CHANGE;
-++	dev->priv_flags_ext	|= IFF_EXT_GRE_V4_TAP;
-+ 	ip_tunnel_setup(dev, gre_tap_net_id);
-+ }
-+ 
 +--- a/net/ipv6/ip6_gre.c
 ++++ b/net/ipv6/ip6_gre.c
 +@@ -1937,6 +1937,7 @@ static void ip6gre_tap_setup(struct net_
