@@ -25,4 +25,8 @@ assert.match(render(next + '\ncandidate er1-v25.12.10-r1'), /releases\/tag\/er1-
 assert.equal(status.render(local + same), null);
 assert.equal(status.render(local + other), null);
 assert.match(JSON.stringify(status.render(local + next)), /25.12.2-r10/);
+const releases = 'candidate er1-v25.12.2-r5\ncandidate er1-v25.12.3-r1';
+assert.match(render(releases), /releases\/tag\/er1-v25\.12\.3-r1/);
+assert.match(JSON.stringify(status.render('installed 25.12.2 5\n' + releases)), /25\.12\.3-r1/);
+assert.equal(status.render('installed 25.12.3 1\n' + releases), null);
 console.log('LuCI version comparisons passed');

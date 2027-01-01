@@ -47,6 +47,13 @@ src-git nss_packages https://github.com/laipeng668/nss-packages.git^f9cb6823d1f1
 src-git lucky_addons https://github.com/gdy666/luci-app-lucky.git^b07f65c28bb5fa3da1fea4b8af5ce24a1488e79a
 FEEDS
 ./scripts/feeds update -a
+# LuCI uses the last commit touching each package or translation as its
+# version. A depth-one feed labels every package with the feed tip instead.
+luci_commit=$(awk '$2 == "luci" { split($3, ref, /\^/); print ref[2] }' feeds.conf)
+[[ $luci_commit =~ ^[0-9a-f]{40}$ ]]
+test "$(git -C feeds/luci rev-parse HEAD)" = "$luci_commit"
+git -C feeds/luci fetch --no-tags --depth=512 origin "$luci_commit"
+git -C feeds/luci rev-parse --verify 'HEAD^' >/dev/null
 git -C feeds/lucky_addons apply --check "$project/patches/lucky.patch"
 git -C feeds/lucky_addons apply "$project/patches/lucky.patch"
 ./scripts/feeds install -a
